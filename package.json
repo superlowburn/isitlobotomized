@@ -1,0 +1,16 @@
+{
+  "name": "model-pulse",
+  "version": "0.1.0",
+  "description": "Dead-simple, zero-jargon 'is this AI model acting dumb right now?' checker powered by live Reddit chatter.",
+  "type": "module",
+  "scripts": {
+    "dev": "bun --watch src/server.ts",
+    "start": "bun src/server.ts",
+    "cli": "bun bin/model-pulse.ts",
+    "deploy": "wrangler deploy",
+    "test": "bun test"
+  },
+  "bin": {
+    "model-pulse": "bin/model-pulse.ts"
+  }
+}

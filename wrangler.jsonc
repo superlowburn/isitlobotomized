@@ -1,0 +1,13 @@
+{
+  "name": "model-pulse",
+  "account_id": "7772632d13bdbc8d681ad0cd8ff55663",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-09-07",
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS"
+  },
+  "routes": [
+    { "pattern": "modelpulse.automadic.ai", "custom_domain": true }
+  ]
+}

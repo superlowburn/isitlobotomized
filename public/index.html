@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Model Pulse — Is your AI acting dumb today?</title>
+    <meta
+      name="description"
+      content="A dead-simple, zero-jargon check on whether Claude, ChatGPT/Codex, Gemini, or DeepSeek is having a rough day right now, based on live Reddit chatter."
+    />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <header class="topbar">
+        <div class="brand">
+          <img src="/icon.svg" alt="" class="brand-icon" width="28" height="28" />
+          <span class="brand-name">Model Pulse</span>
+          <span class="brand-domain">modelpulse.automadic.ai</span>
+        </div>
+        <div class="topbar-actions">
+          <span id="updated-label" class="updated-label">Checking Reddit…</span>
+          <button id="refresh-btn" class="refresh-btn" type="button" title="Check Reddit again">
+            <span class="refresh-icon" aria-hidden="true">↻</span>
+            <span>Refresh</span>
+          </button>
+        </div>
+      </header>
+
+      <section class="hero" aria-live="polite">
+        <p class="eyebrow">Live vibe check · Last 24 hours on Reddit</p>
+        <h1>Is your AI acting dumb today?</h1>
+        <p id="headline" class="headline loading-pulse">
+          Scanning Claude, ChatGPT &amp; Codex, Gemini, and DeepSeek chatter…
+        </p>
+      </section>
+
+      <section id="error-banner" class="error-banner hidden" role="alert"></section>
+
+      <section id="cards" class="cards" aria-label="AI model status">
+        <article class="card skeleton"></article>
+        <article class="card skeleton"></article>
+        <article class="card skeleton"></article>
+        <article class="card skeleton"></article>
+      </section>
+
+      <footer class="footer">
+        <p class="legend">
+          <span><i class="dot dot-green"></i> Cooking / Looking solid</span>
+          <span><i class="dot dot-yellow"></i> Hit or miss</span>
+          <span><i class="dot dot-red"></i> Rough day / Feels nerfed</span>
+        </p>
+        <p class="footnote">
+          No benchmarks, no jargon — just live chatter from r/ClaudeAI, r/ChatGPT, r/OpenAI, r/codex, r/GeminiAI, r/GoogleGeminiAI, and r/DeepSeek.
+          Also available as a JSON feed at <a href="/api/pulse">/api/pulse</a>.
+        </p>
+      </footer>
+    </main>
+
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

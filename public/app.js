@@ -1,0 +1,155 @@
+const cardsEl = document.getElementById("cards");
+const headlineEl = document.getElementById("headline");
+const updatedEl = document.getElementById("updated-label");
+const refreshBtn = document.getElementById("refresh-btn");
+const errorBanner = document.getElementById("error-banner");
+
+const expandedModels = new Set();
+
+function timeAgo(unixSec) {
+  const diffSec = Math.max(0, Math.floor(Date.now() / 1000) - unixSec);
+  if (diffSec < 60) return "just now";
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  const days = Math.floor(hrs / 24);
+  return `${days}d ago`;
+}
+
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function categoryLabel(cat) {
+  if (cat === "nerf") return "nerf / dumb";
+  if (cat === "outage") return "outage / slow";
+  return "good vibes";
+}
+
+function renderCard(model) {
+  const isOpen = expandedModels.has(model.id);
+  const receiptsCount = model.receipts.length;
+
+  const themesHtml =
+    model.topThemes.length > 0 && model.status !== "green"
+      ? `<div class="themes">${model.topThemes
+          .map((t) => `<span class="theme-tag">${escapeHtml(t)}</span>`)
+          .join("")}</div>`
+      : "";
+
+  const receiptsHtml =
+    isOpen && receiptsCount > 0
+      ? `<ul class="receipts-list">
+          ${model.receipts
+            .map(
+              (r) => `
+            <li class="receipt-item">
+              <a class="receipt-link" href="${escapeHtml(r.url)}" target="_blank" rel="noopener noreferrer">
+                ${escapeHtml(r.title)}
+              </a>
+              <div class="receipt-meta">
+                <span class="badge badge-${escapeHtml(r.category)}">${categoryLabel(r.category)}</span>
+                <span>r/${escapeHtml(r.subreddit)}</span>
+                <span>${timeAgo(r.createdUtc)}</span>
+              </div>
+            </li>
+          `,
+            )
+            .join("")}
+        </ul>`
+      : "";
+
+  const scannedText =
+    model.counts.totalScanned > 0
+      ? `${model.counts.totalScanned} posts checked${model.stale ? " (cached)" : ""}`
+      : "Waiting for fresh posts";
+
+  const toggleHtml =
+    receiptsCount > 0
+      ? `<button class="receipts-toggle" type="button" data-model="${escapeHtml(model.id)}" aria-expanded="${isOpen}">
+          ${isOpen ? "Hide receipts ▴" : `See the receipts (${receiptsCount}) ▾`}
+        </button>`
+      : `<span>All quiet</span>`;
+
+  return `
+    <article class="card status-${escapeHtml(model.status)}">
+      <div class="card-head">
+        <div>
+          <h2 class="model-title">${escapeHtml(model.name)}</h2>
+          <p class="model-subtitle">${escapeHtml(model.subtitle)}</p>
+        </div>
+        <span class="verdict-pill ${escapeHtml(model.status)}">
+          <i class="dot dot-${escapeHtml(model.status)}"></i>
+          ${escapeHtml(model.verdict)}
+        </span>
+      </div>
+
+      <p class="card-summary">${escapeHtml(model.summary)}</p>
+      ${themesHtml}
+
+      <div class="card-foot">
+        <span>${scannedText}</span>
+        ${toggleHtml}
+      </div>
+
+      ${receiptsHtml}
+    </article>
+  `;
+}
+
+let lastSnapshot = null;
+
+function render(snapshot) {
+  lastSnapshot = snapshot;
+  headlineEl.textContent = snapshot.headline;
+  headlineEl.classList.remove("loading-pulse");
+
+  const updatedUnix = Math.floor(new Date(snapshot.generatedAt).getTime() / 1000);
+  updatedEl.textContent = `Updated ${timeAgo(updatedUnix)}`;
+
+  cardsEl.innerHTML = snapshot.models.map(renderCard).join("");
+  errorBanner.classList.add("hidden");
+}
+
+cardsEl.addEventListener("click", (event) => {
+  const btn = event.target.closest(".receipts-toggle");
+  if (!btn || !lastSnapshot) return;
+  const id = btn.getAttribute("data-model");
+  if (!id) return;
+  if (expandedModels.has(id)) {
+    expandedModels.delete(id);
+  } else {
+    expandedModels.add(id);
+  }
+  render(lastSnapshot);
+});
+
+async function loadPulse(force = false) {
+  refreshBtn.disabled = true;
+  refreshBtn.classList.add("spinning");
+
+  try {
+    const res = await fetch(force ? "/api/pulse?refresh=1" : "/api/pulse");
+    if (!res.ok) throw new Error(`Server returned ${res.status}`);
+    const data = await res.json();
+    render(data);
+  } catch (err) {
+    errorBanner.textContent = `Couldn't refresh right now (${err.message}). We'll keep trying.`;
+    errorBanner.classList.remove("hidden");
+  } finally {
+    refreshBtn.disabled = false;
+    refreshBtn.classList.remove("spinning");
+  }
+}
+
+refreshBtn.addEventListener("click", () => loadPulse(true));
+
+// Initial load + gentle 5-minute auto-refresh
+loadPulse(false);
+setInterval(() => loadPulse(false), 5 * 60 * 1000);
