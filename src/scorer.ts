@@ -1,7 +1,9 @@
 import type {
+  BaselineInfo,
   ClassifiedPost,
   ModelConfig,
   ModelPulse,
+  OfficialStatus,
   PostCategory,
   PulseSnapshot,
   PulseStatus,
@@ -278,6 +280,7 @@ export function scoreModel(
   posts: RedditPost[],
   stale: boolean,
   nowSec = Math.floor(Date.now() / 1000),
+  extras?: { officialStatus?: OfficialStatus | null; baseline?: BaselineInfo | null },
 ): ModelPulse {
   // Deduplicate by post id
   const uniqueMap = new Map<string, RedditPost>();
@@ -291,6 +294,7 @@ export function scoreModel(
   let nerfReports = 0;
   let outageReports = 0;
   let praiseReports = 0;
+  let recentComplaints3h = 0;
   let recentComplaints6h = 0;
 
   let nerfWeight = 0;
@@ -300,24 +304,33 @@ export function scoreModel(
   const themeCounts = new Map<string, number>();
 
   for (const item of classified) {
-    const isRecent = nowSec - item.post.createdUtc <= 6 * 3600;
+    const ageSec = nowSec - item.post.createdUtc;
+    const isRecent3h = ageSec <= 3 * 3600;
+    const isRecent6h = ageSec <= 6 * 3600;
+    const engagementBoost =
+      1 + Math.min(Math.log1p(Math.max(0, item.post.score) + Math.max(0, item.post.numComments)) * 0.22, 1.15);
+    const velocityBoost = isRecent3h ? 1.25 : 1;
+    const effectiveWeight = item.weight * engagementBoost * velocityBoost;
+
     if (item.category === "nerf") {
       nerfReports++;
-      nerfWeight += item.weight;
-      if (isRecent) recentComplaints6h++;
+      nerfWeight += effectiveWeight;
+      if (isRecent3h) recentComplaints3h++;
+      if (isRecent6h) recentComplaints6h++;
       for (const t of item.matchedTopics) {
-        themeCounts.set(t, (themeCounts.get(t) ?? 0) + item.weight);
+        themeCounts.set(t, (themeCounts.get(t) ?? 0) + effectiveWeight);
       }
     } else if (item.category === "outage") {
       outageReports++;
-      outageWeight += item.weight;
-      if (isRecent) recentComplaints6h++;
+      outageWeight += effectiveWeight;
+      if (isRecent3h) recentComplaints3h++;
+      if (isRecent6h) recentComplaints6h++;
       for (const t of item.matchedTopics) {
-        themeCounts.set(t, (themeCounts.get(t) ?? 0) + item.weight * 0.85);
+        themeCounts.set(t, (themeCounts.get(t) ?? 0) + effectiveWeight * 0.85);
       }
     } else if (item.category === "praise") {
       praiseReports++;
-      praiseWeight += item.weight;
+      praiseWeight += item.weight * engagementBoost;
     }
   }
 
@@ -326,14 +339,18 @@ export function scoreModel(
 
   // Use a smoothed denominator (min 15) so tiny subreddits don't spike to RED from 1-2 posts
   const denom = Math.max(totalScanned, 15);
+  const complaintRate = Number((totalComplaints / denom).toFixed(4));
   const complaintIntensity = (nerfWeight + outageWeight * 0.8) / denom;
   const praiseOffset = Math.min((praiseWeight / denom) * 0.35, 0.12);
-  const netPressure = Math.max(0, complaintIntensity - praiseOffset);
+  const velocityPenalty = recentComplaints3h >= 3 ? Math.min((recentComplaints3h - 2) * 0.04, 0.12) : 0;
+  const netPressure = Math.max(0, complaintIntensity + velocityPenalty - praiseOffset);
 
-  // Convert netPressure into a 0-100 health score
-  // Typical quiet day: netPressure ~0.00 - 0.14 -> health 78 - 100 (GREEN)
-  // Mixed / flaky day: netPressure ~0.15 - 0.30 -> health 48 - 77 (YELLOW)
-  // Rough / nerfed day: netPressure > 0.30 -> health 0 - 47 (RED)
+  const baseline = extras?.baseline ?? null;
+  const baselineRatio =
+    baseline && baseline.samples >= 6 && baseline.avgComplaintRate > 0.005
+      ? Number((complaintRate / baseline.avgComplaintRate).toFixed(2))
+      : null;
+
   const healthScore = Math.max(5, Math.min(100, Math.round(100 - netPressure * 165)));
 
   let status: PulseStatus = "green";
@@ -341,14 +358,32 @@ export function scoreModel(
     status = "yellow";
   } else if (
     (healthScore < 50 && totalComplaints >= 4) ||
-    (nerfReports >= 6 && recentComplaints6h >= 3)
+    (nerfReports >= 6 && recentComplaints6h >= 3) ||
+    (recentComplaints3h >= 4 && nerfReports >= 4)
   ) {
     status = "red";
   } else if (
     (healthScore < 76 && totalComplaints >= 2) ||
-    (totalComplaints >= 4 && recentComplaints6h >= 2)
+    (totalComplaints >= 4 && recentComplaints6h >= 2) ||
+    (recentComplaints3h >= 3)
   ) {
     status = "yellow";
+  }
+
+  // 14-day rolling baseline spike elevation (only when enough baseline history exists)
+  if (baselineRatio !== null && baselineRatio >= 2.2 && totalComplaints >= 3) {
+    if (status === "green") status = "yellow";
+    else if (status === "yellow" && baselineRatio >= 3.0 && totalComplaints >= 5) status = "red";
+  }
+
+  // Official status-page fusion (overrides/floors status when provider reports live incident)
+  const officialStatus = extras?.officialStatus ?? null;
+  if (officialStatus) {
+    if (officialStatus.indicator === "major" || officialStatus.indicator === "critical") {
+      status = "red";
+    } else if (officialStatus.indicator === "minor" && status === "green") {
+      status = "yellow";
+    }
   }
 
   const topThemes = Array.from(themeCounts.entries())
@@ -361,6 +396,7 @@ export function scoreModel(
     nerfReports,
     outageReports,
     praiseReports,
+    recentComplaints3h,
     recentComplaints6h,
   };
 
@@ -386,16 +422,25 @@ export function scoreModel(
       numComments: c.post.numComments,
     }));
 
+  const baseSummary = buildPlainSummary(model.name, status, topThemes, counts);
+  const summary =
+    officialStatus && officialStatus.indicator !== "none"
+      ? `Official status: ${officialStatus.description}. ${baseSummary}`
+      : baseSummary;
+
   return {
     id: model.id,
     name: model.name,
     subtitle: model.subtitle,
     status,
     verdict: getVerdict(status, counts),
-    summary: buildPlainSummary(model.name, status, topThemes, counts),
+    summary,
     topThemes,
     counts,
     healthScore,
+    complaintRate,
+    baselineRatio,
+    officialStatus,
     subreddits: model.subreddits,
     receipts,
     stale,
