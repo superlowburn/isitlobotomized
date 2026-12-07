@@ -3,6 +3,15 @@ const headlineEl = document.getElementById("headline");
 const updatedEl = document.getElementById("updated-label");
 const refreshBtn = document.getElementById("refresh-btn");
 const errorBanner = document.getElementById("error-banner");
+const eegBayEl = document.getElementById("eeg-bay");
+const eegTraceEl = document.getElementById("eeg-trace");
+const eegStatusLabelEl = document.getElementById("eeg-status-label");
+
+const EEG_WAVEFORMS = {
+  green: "M0,38 L78,38 L92,38 L100,26 L108,52 L116,14 L126,60 L134,34 L144,38 L228,38 L242,38 L250,28 L258,48 L266,18 L276,56 L284,36 L296,38 L420,38",
+  yellow: "M0,38 L42,38 L52,22 L60,54 L70,18 L80,58 L92,30 L104,44 L146,38 L160,24 L172,56 L184,12 L196,62 L210,32 L226,42 L280,38 L294,20 L306,56 L318,28 L334,44 L420,38",
+  red: "M0,38 L34,38 L44,10 L54,66 L64,8 L74,64 L86,38 L138,38 L148,14 L158,64 L168,38 L290,38 L298,35 L306,41 L314,38 L420,38",
+};
 
 const expandedModels = new Set();
 
@@ -137,6 +146,20 @@ function render(snapshot) {
 
   const updatedUnix = Math.floor(new Date(snapshot.generatedAt).getTime() / 1000);
   updatedEl.textContent = `Updated ${timeAgo(updatedUnix)}`;
+
+  if (eegBayEl && eegTraceEl && eegStatusLabelEl && Array.isArray(snapshot.models)) {
+    const hasRed = snapshot.models.some((m) => m.status === "red");
+    const hasYellow = snapshot.models.some((m) => m.status === "yellow");
+    const mood = hasRed ? "red" : hasYellow ? "yellow" : "green";
+    eegBayEl.setAttribute("data-mood", mood);
+    eegTraceEl.setAttribute("d", EEG_WAVEFORMS[mood]);
+    eegStatusLabelEl.textContent =
+      mood === "red"
+        ? "Lobotomy spike detected"
+        : mood === "yellow"
+          ? "Elevated chatter"
+          : "Steady signal";
+  }
 
   cardsEl.innerHTML = snapshot.models.map(renderCard).join("");
   errorBanner.classList.add("hidden");
