@@ -194,6 +194,15 @@ function classifyTrafficRequest(request: Request): string {
   if (/googlebot|google-extended|googleother/i.test(ua)) return "bot:googlebot";
   if (/bingbot|adidxbot/i.test(ua)) return "bot:bingbot";
   if (TRAFFIC_BOT_UA.test(ua)) return "bot:other";
+  const cf = (request as any).cf;
+  if (
+    cf?.botManagement?.verifiedBot ||
+    cf?.verifiedBotCategory ||
+    request.headers.get("sec-fetch-mode") !== "navigate" ||
+    request.headers.get("sec-fetch-dest") !== "document"
+  ) {
+    return "bot:scraper";
+  }
 
   const url = new URL(request.url);
   const utmSource = (url.searchParams.get("utm_source") || "").toLowerCase();
