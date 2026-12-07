@@ -45,6 +45,29 @@
         <article class="card skeleton"></article>
       </section>
 
+      <section class="waitlist-card" aria-labelledby="waitlist-heading">
+        <div class="waitlist-copy">
+          <h2 id="waitlist-heading">Interested in a live degradation alert?</h2>
+          <p>
+            We're gauging demand for a 30-minute coding &amp; JSON canary across Claude, ChatGPT/Codex, Gemini, and DeepSeek
+            that fires a Slack, Discord, or webhook alert when live pass rates actually drop.
+          </p>
+        </div>
+        <form id="waitlist-form" class="waitlist-form" novalidate>
+          <input
+            id="waitlist-email"
+            type="email"
+            name="email"
+            placeholder="you@company.com"
+            autocomplete="email"
+            required
+          />
+          <input type="text" name="website" tabindex="-1" autocomplete="off" class="hp-field" aria-hidden="true" />
+          <button id="waitlist-btn" type="submit">Notify me</button>
+        </form>
+        <p id="waitlist-status" class="waitlist-status" role="status" aria-live="polite"></p>
+      </section>
+
       <footer class="footer">
         <p class="legend">
           <span><i class="dot dot-green"></i> Cooking / Looking solid</span>

@@ -150,6 +150,44 @@ async function loadPulse(force = false) {
 
 refreshBtn.addEventListener("click", () => loadPulse(true));
 
+const waitlistForm = document.getElementById("waitlist-form");
+const waitlistEmail = document.getElementById("waitlist-email");
+const waitlistBtn = document.getElementById("waitlist-btn");
+const waitlistStatus = document.getElementById("waitlist-status");
+
+if (waitlistForm && waitlistEmail && waitlistBtn && waitlistStatus) {
+  waitlistForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const email = waitlistEmail.value.trim();
+    const hp = waitlistForm.querySelector('input[name="website"]')?.value || "";
+    if (!email) {
+      waitlistStatus.textContent = "Enter an email address first.";
+      waitlistStatus.className = "waitlist-status error";
+      return;
+    }
+    waitlistBtn.disabled = true;
+    waitlistStatus.textContent = "Saving…";
+    waitlistStatus.className = "waitlist-status";
+    try {
+      const res = await fetch("/api/waitlist", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, website: hp }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Could not save signup.");
+      waitlistEmail.value = "";
+      waitlistStatus.textContent = "You're on the list. We'll only email if we launch the canary alerts.";
+      waitlistStatus.className = "waitlist-status ok";
+    } catch (err) {
+      waitlistStatus.textContent = err.message || "Something went wrong.";
+      waitlistStatus.className = "waitlist-status error";
+    } finally {
+      waitlistBtn.disabled = false;
+    }
+  });
+}
+
 // Initial load + gentle 5-minute auto-refresh
 loadPulse(false);
 setInterval(() => loadPulse(false), 5 * 60 * 1000);
