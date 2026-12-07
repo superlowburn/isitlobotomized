@@ -12,6 +12,133 @@ interface WorkerEnv {
   ASSETS: { fetch(request: Request): Promise<Response> };
   DB?: D1DatabaseLike;
   STATS_KEY?: string;
+  TURNSTILE_SECRET_KEY?: string;
+}
+
+const VALID_MODELS = new Set(["claude", "chatgpt", "gemini", "deepseek"]);
+
+function currentHourBucket(): string {
+  return new Date().toISOString().slice(0, 13); // YYYY-MM-DDTHH
+}
+
+async function sha256Hex(input: string): Promise<string> {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
+  return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function readBaselines(env: WorkerEnv): Promise<Partial<Record<"claude" | "chatgpt" | "gemini" | "deepseek", { avgComplaintRate: number; samples: number }>>> {
+  const out: any = {};
+  if (!env?.DB) return out;
+  try {
+    const { results } = await env.DB.prepare(
+      "SELECT model_id, AVG(complaint_rate) AS avg_rate, COUNT(*) AS n FROM lobo_baseline WHERE created_at >= datetime('now', '-14 days') GROUP BY model_id",
+    ).all();
+    for (const r of results || []) {
+      if (VALID_MODELS.has(r.model_id)) {
+        out[r.model_id] = { avgComplaintRate: Number(r.avg_rate) || 0, samples: Number(r.n) || 0 };
+      }
+    }
+  } catch {
+    // ignore if table absent
+  }
+  return out;
+}
+
+function recordBaselineSnapshot(snapshot: any, env: WorkerEnv, ctx: { waitUntil(p: Promise<unknown>): void }): void {
+  if (!env?.DB || !Array.isArray(snapshot?.models)) return;
+  const bucket = currentHourBucket();
+  const writes = snapshot.models
+    .filter((m: any) => VALID_MODELS.has(m.id) && (m.counts?.totalScanned || 0) > 0)
+    .map((m: any) =>
+      Promise.resolve(
+        env.DB!.prepare(
+          "INSERT OR REPLACE INTO lobo_baseline (model_id, hour_bucket, complaint_rate, complaints, total_posts) VALUES (?, ?, ?, ?, ?)",
+        )
+          .bind(
+            m.id,
+            bucket,
+            Number(m.complaintRate) || 0,
+            (m.counts?.nerfReports || 0) + (m.counts?.outageReports || 0),
+            m.counts?.totalScanned || 0,
+          )
+          .run(),
+      ).catch(() => {}),
+    );
+  if (writes.length && ctx && typeof ctx.waitUntil === "function") {
+    ctx.waitUntil(Promise.all(writes));
+  }
+}
+
+async function readCrowdVotes1h(env: WorkerEnv): Promise<Record<string, number>> {
+  const out: Record<string, number> = { claude: 0, chatgpt: 0, gemini: 0, deepseek: 0 };
+  if (!env?.DB) return out;
+  try {
+    const { results } = await env.DB.prepare(
+      "SELECT model_id, COUNT(*) AS n FROM lobo_votes WHERE created_at >= datetime('now', '-60 minutes') GROUP BY model_id",
+    ).all();
+    for (const r of results || []) {
+      if (VALID_MODELS.has(r.model_id)) out[r.model_id] = Number(r.n) || 0;
+    }
+  } catch {
+    // ignore
+  }
+  return out;
+}
+
+async function handleVote(request: Request, env: WorkerEnv): Promise<Response> {
+  if (!env?.DB) return Response.json({ error: "Voting unavailable" }, { status: 503 });
+  const ua = request.headers.get("user-agent") || "";
+  if (TRAFFIC_BOT_UA.test(ua)) return Response.json({ error: "Bots cannot vote" }, { status: 403 });
+
+  let body: any = null;
+  try {
+    body = await request.json();
+  } catch {
+    return Response.json({ error: "Invalid JSON" }, { status: 400 });
+  }
+  const modelId = typeof body?.modelId === "string" ? body.modelId.trim().toLowerCase() : "";
+  if (!VALID_MODELS.has(modelId)) {
+    return Response.json({ error: "Unknown model" }, { status: 400 });
+  }
+  if (typeof body?.website === "string" && body.website.trim().length > 0) {
+    return Response.json({ ok: true, count1h: 0 });
+  }
+
+  // Optional Cloudflare Turnstile verification when secret is configured
+  if (env.TURNSTILE_SECRET_KEY) {
+    const token = typeof body?.turnstileToken === "string" ? body.turnstileToken : "";
+    if (!token) return Response.json({ error: "Verification required" }, { status: 400 });
+    const params = new URLSearchParams();
+    params.set("secret", env.TURNSTILE_SECRET_KEY);
+    params.set("response", token);
+    const verify = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: params,
+    });
+    const outcome = (await verify.json().catch(() => ({}))) as { success?: boolean };
+    if (!outcome.success) return Response.json({ error: "Verification failed" }, { status: 403 });
+  }
+
+  const ip = request.headers.get("cf-connecting-ip") || "unknown";
+  const bucket = currentHourBucket();
+  const pepper = env.STATS_KEY ?? "";
+  const voterHash = await sha256Hex(`${ip}|${ua}|${bucket}|${pepper}`);
+
+  try {
+    await env.DB.prepare(
+      "INSERT INTO lobo_votes (model_id, hour_bucket, voter_hash) VALUES (?, ?, ?) ON CONFLICT (model_id, hour_bucket, voter_hash) DO NOTHING",
+    )
+      .bind(modelId, bucket, voterHash)
+      .run();
+    const counts = await readCrowdVotes1h(env);
+    return Response.json(
+      { ok: true, modelId, count1h: counts[modelId] ?? 0 },
+      { headers: { "Cache-Control": "no-store", ...CORS_HEADERS } },
+    );
+  } catch {
+    return Response.json({ error: "Could not record vote" }, { status: 500 });
+  }
 }
 
 const CORS_HEADERS = {
@@ -202,6 +329,10 @@ export default {
       return handleWaitlistSignup(request, env);
     }
 
+    if (request.method === "POST" && pathname === "/api/vote") {
+      return handleVote(request, env);
+    }
+
     if (pathname === "/api/health") {
       return jsonResponse({ ok: true, service: "isitlobotomized", domain: SITE_DOMAIN, runtime: "cloudflare-workers" }, 200, 30);
     }
@@ -211,24 +342,40 @@ export default {
       const cacheKey = new Request(`${url.origin}/api/pulse`, { method: "GET" });
       const cache = (caches as unknown as { default: Cache }).default;
 
+      let baseSnapshot: any = null;
       if (!forceRefresh) {
         const cached = await cache.match(cacheKey);
-        if (cached) return cached;
+        if (cached) {
+          baseSnapshot = await cached.json().catch(() => null);
+        }
       }
 
-      try {
-        const snapshot = await getPulseSnapshot({ forceRefresh });
-        const ttlSec = Math.max(60, Math.floor(CACHE_TTL_MS / 1000));
-        const res = jsonResponse(snapshot, 200, ttlSec);
-        ctx.waitUntil(cache.put(cacheKey, res.clone()));
-        return res;
-      } catch (err) {
-        return jsonResponse(
-          { error: "Could not load live pulse right now", detail: err instanceof Error ? err.message : String(err) },
-          503,
-          10,
-        );
+      if (!baseSnapshot) {
+        try {
+          const baselines = await readBaselines(env);
+          baseSnapshot = await getPulseSnapshot({ forceRefresh, baselines });
+          recordBaselineSnapshot(baseSnapshot, env, ctx);
+          const ttlSec = Math.max(60, Math.floor(CACHE_TTL_MS / 1000));
+          ctx.waitUntil(cache.put(cacheKey, jsonResponse(baseSnapshot, 200, ttlSec)));
+        } catch (err) {
+          return jsonResponse(
+            { error: "Could not load live pulse right now", detail: err instanceof Error ? err.message : String(err) },
+            503,
+            10,
+          );
+        }
       }
+
+      // Attach live isolated crowd votes (never alters core status/score)
+      const votes = await readCrowdVotes1h(env);
+      const enriched = {
+        ...baseSnapshot,
+        models: (baseSnapshot.models || []).map((m: any) => ({
+          ...m,
+          crowdVotes1h: votes[m.id] ?? 0,
+        })),
+      };
+      return jsonResponse(enriched, 200, 30);
     }
 
     const res = await env.ASSETS.fetch(request);

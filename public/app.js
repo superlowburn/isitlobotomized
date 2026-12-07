@@ -77,6 +77,23 @@ function renderCard(model) {
         </button>`
       : `<span>All quiet</span>`;
 
+  const officialBadge =
+    model.officialStatus && model.officialStatus.indicator !== "none"
+      ? `<a class="signal-pill signal-official" href="${escapeHtml(model.officialStatus.url)}" target="_blank" rel="noopener noreferrer">Official: ${escapeHtml(model.officialStatus.description)}</a>`
+      : "";
+
+  const baselineBadge =
+    typeof model.baselineRatio === "number" && model.baselineRatio >= 1.5
+      ? `<span class="signal-pill signal-spike">${model.baselineRatio.toFixed(1)}× normal</span>`
+      : "";
+
+  const signalsHtml = officialBadge || baselineBadge ? `<div class="signals-row">${officialBadge}${baselineBadge}</div>` : "";
+
+  const hourKey = `lobo_voted_${model.id}_${new Date().toISOString().slice(0, 13)}`;
+  const alreadyVoted = Boolean(window.localStorage && localStorage.getItem(hourKey));
+  const voteCount = Number(model.crowdVotes1h) || 0;
+  const voteCountLabel = voteCount === 1 ? "1 person felt this (1h)" : `${voteCount} felt this (1h)`;
+
   return `
     <article class="card status-${escapeHtml(model.status)}">
       <div class="card-head">
@@ -90,8 +107,16 @@ function renderCard(model) {
         </span>
       </div>
 
+      ${signalsHtml}
       <p class="card-summary">${escapeHtml(model.summary)}</p>
       ${themesHtml}
+
+      <div class="vote-row">
+        <button class="vote-btn${alreadyVoted ? " voted" : ""}" type="button" data-vote-model="${escapeHtml(model.id)}" ${alreadyVoted ? "disabled" : ""}>
+          ${alreadyVoted ? "✓ Logged for this hour" : "Feels lobotomized for me too"}
+        </button>
+        <span class="vote-count">${voteCountLabel}</span>
+      </div>
 
       <div class="card-foot">
         <span>${scannedText}</span>
@@ -117,7 +142,34 @@ function render(snapshot) {
   errorBanner.classList.add("hidden");
 }
 
-cardsEl.addEventListener("click", (event) => {
+cardsEl.addEventListener("click", async (event) => {
+  const voteBtn = event.target.closest(".vote-btn");
+  if (voteBtn && lastSnapshot) {
+    const modelId = voteBtn.getAttribute("data-vote-model");
+    if (!modelId) return;
+    voteBtn.disabled = true;
+    voteBtn.textContent = "Logging…";
+    try {
+      const res = await fetch("/api/vote", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ modelId }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        const hourKey = `lobo_voted_${modelId}_${new Date().toISOString().slice(0, 13)}`;
+        try { localStorage.setItem(hourKey, "1"); } catch {}
+        const target = lastSnapshot.models.find((m) => m.id === modelId);
+        if (target && typeof data.count1h === "number") target.crowdVotes1h = data.count1h;
+        render(lastSnapshot);
+        return;
+      }
+    } catch {}
+    voteBtn.disabled = false;
+    voteBtn.textContent = "Feels lobotomized for me too";
+    return;
+  }
+
   const btn = event.target.closest(".receipts-toggle");
   if (!btn || !lastSnapshot) return;
   const id = btn.getAttribute("data-model");

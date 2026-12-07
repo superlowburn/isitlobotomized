@@ -43,6 +43,17 @@ export interface ReceiptPost {
   numComments: number;
 }
 
+export interface OfficialStatus {
+  indicator: "none" | "minor" | "major" | "critical";
+  description: string;
+  url: string;
+}
+
+export interface BaselineInfo {
+  avgComplaintRate: number;
+  samples: number;
+}
+
 export interface ModelPulse {
   id: ModelConfig["id"];
   name: string;
@@ -56,10 +67,15 @@ export interface ModelPulse {
     nerfReports: number;
     outageReports: number;
     praiseReports: number;
+    recentComplaints3h?: number;
     recentComplaints6h: number;
   };
   /** 0 (rough) to 100 (cooking) internal score, kept out of main UI unless needed */
   healthScore: number;
+  complaintRate?: number;
+  baselineRatio?: number | null;
+  officialStatus?: OfficialStatus | null;
+  crowdVotes1h?: number;
   subreddits: string[];
   receipts: ReceiptPost[];
   stale: boolean;
