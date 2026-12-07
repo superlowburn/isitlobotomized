@@ -1,7 +1,7 @@
 {
-  "name": "model-pulse",
+  "name": "isitlobotomized",
   "version": "0.1.0",
-  "description": "Dead-simple, zero-jargon 'is this AI model acting dumb right now?' checker powered by live Reddit chatter.",
+  "description": "Dead-simple, zero-jargon 'is this AI model lobotomized right now?' checker powered by live Reddit chatter.",
   "type": "module",
   "scripts": {
     "dev": "bun --watch src/server.ts",

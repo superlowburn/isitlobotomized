@@ -1,8 +1,8 @@
 <img src="assets/icon.svg" width="64" height="64" alt="">
 
-# Model Pulse
+# IsItLobotomized
 
-A dead-simple, zero-jargon **"is this AI model acting dumb right now?"** checker for normal people — built for `modelpulse.automadic.ai`.
+A dead-simple, zero-jargon **"is this AI model lobotomized right now?"** checker for normal people — live at [`isitlobotomized.automadic.ai`](https://isitlobotomized.automadic.ai).
 
 No benchmarks, no charts, no jargon. Just a clear **green / yellow / red** read on **Claude**, **ChatGPT & Codex**, **Gemini**, and **DeepSeek** based on live Reddit chatter from the last 24 hours.
 
@@ -32,7 +32,7 @@ Symlink [`widgets/model-pulse.5m.sh`](widgets/model-pulse.5m.sh) into your Swift
 ln -s "$(pwd)/widgets/model-pulse.5m.sh" ~/Library/Application\ Support/SwiftBar/Plugins/model-pulse.5m.sh
 ```
 
-Once `modelpulse.automadic.ai` is deployed, set `MODEL_PULSE_URL=https://modelpulse.automadic.ai/api/pulse` so the CLI and menu-bar widget read straight from the hosted API.
+Once `isitlobotomized.automadic.ai` is deployed, set `MODEL_PULSE_URL=https://isitlobotomized.automadic.ai/api/pulse` so the CLI and menu-bar widget read straight from the hosted API.
 
 ## API
 
