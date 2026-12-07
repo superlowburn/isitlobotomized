@@ -6,80 +6,112 @@
     <title>IsItLobotomized — Is your AI lobotomized today?</title>
     <meta
       name="description"
-      content="A dead-simple, zero-jargon check on whether Claude, ChatGPT/Codex, Gemini, or DeepSeek feels nerfed or lobotomized right now, based on live Reddit chatter."
+      content="Live brainwave check on whether Claude, ChatGPT &amp; Codex, Gemini, or DeepSeek feels nerfed today, combining Reddit chatter, official status pages, and crowd reports."
     />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
-    <main class="shell">
+    <a class="skip-link" href="#main-content">Skip to status</a>
+
+    <div class="shell">
       <header class="topbar">
         <div class="brand">
           <img src="/icon.svg" alt="" class="brand-icon" width="28" height="28" />
           <span class="brand-name">IsItLobotomized</span>
-          <span class="brand-domain">isitlobotomized.automadic.ai</span>
+          <span class="live-tag" aria-label="Live telemetry">
+            <span class="live-dot" aria-hidden="true"></span>
+            Live
+          </span>
         </div>
         <div class="topbar-actions">
-          <span id="updated-label" class="updated-label">Checking Reddit…</span>
-          <button id="refresh-btn" class="refresh-btn" type="button" title="Check Reddit again">
+          <span id="updated-label" class="updated-label">Scanning feeds…</span>
+          <button id="refresh-btn" class="refresh-btn" type="button" title="Run a fresh scan now">
             <span class="refresh-icon" aria-hidden="true">↻</span>
-            <span>Refresh</span>
+            <span>Re-scan</span>
           </button>
         </div>
       </header>
 
-      <section class="hero" aria-live="polite">
-        <p class="eyebrow">Live vibe check · Last 24 hours on Reddit</p>
-        <h1>Is your AI lobotomized today?</h1>
-        <p id="headline" class="headline loading-pulse">
-          Scanning Claude, ChatGPT &amp; Codex, Gemini, and DeepSeek chatter…
-        </p>
-      </section>
+      <main id="main-content">
+        <section class="hero" aria-live="polite">
+          <div class="hero-copy">
+            <h1>Is your AI lobotomized today?</h1>
+            <p id="headline" class="headline loading-pulse">
+              Checking Claude, ChatGPT &amp; Codex, Gemini, and DeepSeek against their 14-day baseline…
+            </p>
+          </div>
 
-      <section id="error-banner" class="error-banner hidden" role="alert"></section>
+          <div class="eeg-bay" id="eeg-bay" data-mood="loading" aria-hidden="true">
+            <div class="eeg-grid"></div>
+            <svg class="eeg-svg" viewBox="0 0 420 76" preserveAspectRatio="none">
+              <path
+                id="eeg-trace"
+                class="eeg-trace"
+                d="M0,38 L78,38 L92,38 L100,26 L108,52 L116,14 L126,60 L134,34 L144,38 L228,38 L242,38 L250,28 L258,48 L266,18 L276,56 L284,36 L296,38 L420,38"
+              />
+            </svg>
+            <div class="eeg-readout">
+              <span id="eeg-status-label">Baseline scan</span>
+              <span class="eeg-channel">CH 01–04</span>
+            </div>
+          </div>
+        </section>
 
-      <section id="cards" class="cards" aria-label="AI model status">
-        <article class="card skeleton"></article>
-        <article class="card skeleton"></article>
-        <article class="card skeleton"></article>
-        <article class="card skeleton"></article>
-      </section>
+        <section id="error-banner" class="error-banner hidden" role="alert"></section>
 
-      <section class="waitlist-card" aria-labelledby="waitlist-heading">
-        <div class="waitlist-copy">
-          <h2 id="waitlist-heading">Interested in a live degradation alert?</h2>
-          <p>
-            We're gauging demand for a 30-minute coding &amp; JSON canary across Claude, ChatGPT/Codex, Gemini, and DeepSeek
-            that fires a Slack, Discord, or webhook alert when live pass rates actually drop.
-          </p>
-        </div>
-        <form id="waitlist-form" class="waitlist-form" novalidate>
-          <input
-            id="waitlist-email"
-            type="email"
-            name="email"
-            placeholder="you@company.com"
-            autocomplete="email"
-            required
-          />
-          <input type="text" name="website" tabindex="-1" autocomplete="off" class="hp-field" aria-hidden="true" />
-          <button id="waitlist-btn" type="submit">Notify me</button>
-        </form>
-        <p id="waitlist-status" class="waitlist-status" role="status" aria-live="polite"></p>
-      </section>
+        <section id="cards" class="cards" aria-label="AI model diagnostics">
+          <article class="card skeleton"></article>
+          <article class="card skeleton"></article>
+          <article class="card skeleton"></article>
+          <article class="card skeleton"></article>
+        </section>
+
+        <section class="waitlist-bay" aria-labelledby="waitlist-heading">
+          <div class="waitlist-copy">
+            <h2 id="waitlist-heading">Want a heads-up before your agent burns tokens?</h2>
+            <p>
+              We're building a 30-minute coding &amp; JSON canary across Claude, ChatGPT/Codex, Gemini, and DeepSeek
+              that pings Slack, Discord, or a webhook when live pass rates drop.
+            </p>
+          </div>
+          <form id="waitlist-form" class="waitlist-form" novalidate>
+            <label for="waitlist-email" class="sr-only">Work email</label>
+            <input
+              id="waitlist-email"
+              type="email"
+              name="email"
+              placeholder="you@company.com"
+              autocomplete="email"
+              aria-describedby="waitlist-status"
+              required
+            />
+            <input type="text" name="website" tabindex="-1" autocomplete="off" class="hp-field" aria-hidden="true" />
+            <button id="waitlist-btn" type="submit">Notify me</button>
+          </form>
+          <p id="waitlist-status" class="waitlist-status" role="status" aria-live="polite"></p>
+        </section>
+      </main>
 
       <footer class="footer">
-        <p class="legend">
-          <span><i class="dot dot-green"></i> Cooking / Looking solid</span>
+        <div class="legend" aria-label="Status key">
+          <span><i class="dot dot-green"></i> Cooking / solid</span>
           <span><i class="dot dot-yellow"></i> Hit or miss</span>
-          <span><i class="dot dot-red"></i> Lobotomized / Feels nerfed</span>
-        </p>
+          <span><i class="dot dot-red"></i> Lobotomized / nerfed</span>
+        </div>
         <p class="footnote">
-          No benchmarks, no jargon — just live chatter from r/ClaudeAI, r/ChatGPT, r/OpenAI, r/codex, r/GeminiAI, r/GoogleGeminiAI, and r/DeepSeek.
-          JSON feed at <a href="/api/pulse">/api/pulse</a> · Live Mac menu-bar quota + pulse with <a href="https://github.com/superlowburn/usagebar" target="_blank" rel="noopener noreferrer">UsageBar</a> · Part of <a href="https://automadic.ai">Automadic</a> alongside <a href="https://agentrank-ai.com">AgentRank</a>.
+          Reads live chatter from r/ClaudeAI, r/ChatGPT, r/OpenAI, r/codex, r/GeminiAI, r/GoogleGeminiAI, and r/DeepSeek,
+          fused with official status pages and a 14-day rolling baseline.
+          <a href="/api/pulse">JSON API</a>
+          <span class="sep" aria-hidden="true">/</span>
+          <a href="https://github.com/superlowburn/usagebar" target="_blank" rel="noopener noreferrer">UsageBar for Mac</a>
+          <span class="sep" aria-hidden="true">/</span>
+          <a href="https://automadic.ai">Automadic</a>
+          <span class="sep" aria-hidden="true">/</span>
+          <a href="https://agentrank-ai.com">AgentRank</a>
         </p>
       </footer>
-    </main>
+    </div>
 
     <script type="module" src="/app.js"></script>
   </body>
