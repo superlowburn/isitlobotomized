@@ -16,9 +16,40 @@ interface WorkerEnv {
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, OPTIONS",
+  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
   "Access-Control-Allow-Headers": "Content-Type",
 };
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+async function handleWaitlistSignup(request: Request, env: WorkerEnv): Promise<Response> {
+  if (!env?.DB) return Response.json({ error: "Waitlist unavailable" }, { status: 503 });
+  let body: any = null;
+  try {
+    body = await request.json();
+  } catch {
+    return Response.json({ error: "Invalid JSON" }, { status: 400 });
+  }
+  // Honeypot trap for bots: pretend success, store nothing.
+  if (typeof body?.website === "string" && body.website.trim().length > 0) {
+    return Response.json({ ok: true });
+  }
+  const email = typeof body?.email === "string" ? body.email.trim().toLowerCase() : "";
+  if (!email || email.length > 254 || !EMAIL_PATTERN.test(email)) {
+    return Response.json({ error: "Please enter a valid email address." }, { status: 400 });
+  }
+  const note = typeof body?.note === "string" ? body.note.trim().slice(0, 200) : null;
+  try {
+    await env.DB.prepare(
+      "INSERT INTO alert_waitlist (site, email, note) VALUES ('isitlobotomized', ?, ?) ON CONFLICT (site, email) DO NOTHING",
+    )
+      .bind(email, note)
+      .run();
+    return Response.json({ ok: true }, { headers: { "Cache-Control": "no-store" } });
+  } catch {
+    return Response.json({ error: "Could not save signup right now." }, { status: 500 });
+  }
+}
 
 const TRAFFIC_BOT_UA =
   /bingbot|googlebot|duckduckbot|yandex|baiduspider|slurp|ahrefs|semrush|petalbot|gptbot|claudebot|bytespider|applebot|headlesschrome|curl\/|python-urllib|python-requests|wget\//i;
@@ -120,7 +151,21 @@ async function handleTrafficStats(request: Request, env: WorkerEnv): Promise<Res
       // ignore if table absent
     }
   }
-  return Response.json({ site: "isitlobotomized", traffic }, { headers: { "Cache-Control": "no-store" } });
+  let waitlistCount = 0;
+  if (env.DB) {
+    try {
+      const wl = await env.DB.prepare(
+        "SELECT COUNT(*) AS n FROM alert_waitlist WHERE site = 'isitlobotomized'",
+      ).all();
+      waitlistCount = Number(wl.results?.[0]?.n) || 0;
+    } catch {
+      // ignore if table absent
+    }
+  }
+  return Response.json(
+    { site: "isitlobotomized", traffic, waitlist_count: waitlistCount },
+    { headers: { "Cache-Control": "no-store" } },
+  );
 }
 
 function jsonResponse(data: unknown, status = 200, maxAgeSec = 300): Response {
@@ -151,6 +196,10 @@ export default {
 
     if (request.method === "GET" && pathname === "/api/traffic-stats") {
       return handleTrafficStats(request, env);
+    }
+
+    if (request.method === "POST" && pathname === "/api/waitlist") {
+      return handleWaitlistSignup(request, env);
     }
 
     if (pathname === "/api/health") {
