@@ -1,8 +1,17 @@
 import { CACHE_TTL_MS, SITE_DOMAIN } from "./config.ts";
 import { getPulseSnapshot } from "./pulse.ts";
 
+interface D1DatabaseLike {
+  prepare(sql: string): {
+    bind(...args: unknown[]): { run(): Promise<unknown>; all(): Promise<{ results?: any[] }> };
+    all(): Promise<{ results?: any[] }>;
+  };
+}
+
 interface WorkerEnv {
   ASSETS: { fetch(request: Request): Promise<Response> };
+  DB?: D1DatabaseLike;
+  STATS_KEY?: string;
 }
 
 const CORS_HEADERS = {
@@ -10,6 +19,109 @@ const CORS_HEADERS = {
   "Access-Control-Allow-Methods": "GET, OPTIONS",
   "Access-Control-Allow-Headers": "Content-Type",
 };
+
+const TRAFFIC_BOT_UA =
+  /bingbot|googlebot|duckduckbot|yandex|baiduspider|slurp|ahrefs|semrush|petalbot|gptbot|claudebot|bytespider|applebot|headlesschrome|curl\/|python-urllib|python-requests|wget\//i;
+const TRAFFIC_AI_SEARCH =
+  /(^|\.)(chatgpt\.com|chat\.openai\.com|perplexity\.ai|claude\.ai|copilot\.microsoft\.com|gemini\.google\.com|you\.com|meta\.ai)$/i;
+const TRAFFIC_ORGANIC_SEARCH =
+  /(^|\.)(google\.[a-z.]+|bing\.com|duckduckgo\.com|search\.brave\.com|ecosia\.org|search\.yahoo\.com)$/i;
+
+function classifyTrafficRequest(request: Request): string {
+  const ua = request.headers.get("user-agent") || "";
+  if (/oai-searchbot/i.test(ua)) return "bot:oai-searchbot";
+  if (/gptbot|chatgpt-user/i.test(ua)) return "bot:gptbot";
+  if (/perplexitybot|perplexity-user/i.test(ua)) return "bot:perplexitybot";
+  if (/claudebot|claude-web|anthropic-ai/i.test(ua)) return "bot:claudebot";
+  if (/googlebot|google-extended|googleother/i.test(ua)) return "bot:googlebot";
+  if (/bingbot|adidxbot/i.test(ua)) return "bot:bingbot";
+  if (TRAFFIC_BOT_UA.test(ua)) return "bot:other";
+
+  const url = new URL(request.url);
+  const utmSource = (url.searchParams.get("utm_source") || "").toLowerCase();
+  const utmMedium = (url.searchParams.get("utm_medium") || "").toLowerCase();
+  if (utmSource === "google_ads" || utmMedium === "cpc" || url.searchParams.has("gclid")) return "paid";
+  const referer = request.headers.get("referer") || "";
+  if (referer) {
+    try {
+      const refHost = new URL(referer).hostname.toLowerCase();
+      if (refHost && refHost !== url.hostname.toLowerCase()) {
+        if (TRAFFIC_AI_SEARCH.test(refHost)) return "ai_search";
+        if (TRAFFIC_ORGANIC_SEARCH.test(refHost)) return "organic_search";
+        return "referral";
+      }
+    } catch {
+      // ignore malformed referer
+    }
+  }
+  return "direct";
+}
+
+function recordTrafficHit(request: Request, env: WorkerEnv, ctx: { waitUntil(p: Promise<unknown>): void }): void {
+  if (!env?.DB || request.method !== "GET") return;
+  try {
+    const channel = classifyTrafficRequest(request);
+    const day = new Date().toISOString().slice(0, 10);
+    const write = Promise.resolve(
+      env.DB.prepare(
+        "INSERT INTO traffic_daily (site, day, channel, hits) VALUES ('isitlobotomized', ?, ?, 1) ON CONFLICT (site, day, channel) DO UPDATE SET hits = hits + 1",
+      )
+        .bind(day, channel)
+        .run(),
+    ).catch(() => {});
+    if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(write);
+  } catch {
+    // non-fatal telemetry failure
+  }
+}
+
+async function handleTrafficStats(request: Request, env: WorkerEnv): Promise<Response> {
+  if (!env?.STATS_KEY) return Response.json({ error: "Stats not configured" }, { status: 503 });
+  const supplied = request.headers.get("x-automadic-key");
+  if (!supplied) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  const enc = new TextEncoder();
+  const [a, b] = await Promise.all([
+    crypto.subtle.digest("SHA-256", enc.encode(supplied)),
+    crypto.subtle.digest("SHA-256", enc.encode(env.STATS_KEY)),
+  ]);
+  const av = new Uint8Array(a);
+  const bv = new Uint8Array(b);
+  if (av.reduce((acc, byte, i) => acc | (byte ^ bv[i]), 0)) {
+    return Response.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  const empty = { organic_search: 0, ai_search: 0, paid: 0, referral: 0, direct: 0, ai_crawlers: 0, search_crawlers: 0 };
+  const traffic: any = { ...empty, bots: {}, last_7d: { ...empty } };
+  if (env.DB) {
+    try {
+      const { results } = await env.DB.prepare(
+        "SELECT channel, SUM(hits) AS total, SUM(CASE WHEN day >= date('now', '-6 days') THEN hits ELSE 0 END) AS last_7d FROM traffic_daily WHERE site = 'isitlobotomized' GROUP BY channel",
+      ).all();
+      const aiBots = new Set(["bot:oai-searchbot", "bot:gptbot", "bot:perplexitybot", "bot:claudebot"]);
+      const searchBots = new Set(["bot:googlebot", "bot:bingbot"]);
+      for (const row of results || []) {
+        const ch = row.channel as string;
+        const total = Number(row.total) || 0;
+        const d7 = Number(row.last_7d) || 0;
+        if (Object.prototype.hasOwnProperty.call(empty, ch)) {
+          traffic[ch] = total;
+          traffic.last_7d[ch] = d7;
+        } else if (ch && ch.startsWith("bot:")) {
+          traffic.bots[ch.slice(4)] = total;
+          if (aiBots.has(ch)) {
+            traffic.ai_crawlers += total;
+            traffic.last_7d.ai_crawlers += d7;
+          } else if (searchBots.has(ch)) {
+            traffic.search_crawlers += total;
+            traffic.last_7d.search_crawlers += d7;
+          }
+        }
+      }
+    } catch {
+      // ignore if table absent
+    }
+  }
+  return Response.json({ site: "isitlobotomized", traffic }, { headers: { "Cache-Control": "no-store" } });
+}
 
 function jsonResponse(data: unknown, status = 200, maxAgeSec = 300): Response {
   return new Response(JSON.stringify(data, null, 2), {
@@ -27,12 +139,22 @@ export default {
     const url = new URL(request.url);
     const { pathname } = url;
 
+    if (url.hostname === "modelpulse.automadic.ai") {
+      const target = new URL(request.url);
+      target.hostname = "isitlobotomized.automadic.ai";
+      return Response.redirect(target.toString(), 301);
+    }
+
     if (request.method === "OPTIONS") {
       return new Response(null, { status: 204, headers: CORS_HEADERS });
     }
 
+    if (request.method === "GET" && pathname === "/api/traffic-stats") {
+      return handleTrafficStats(request, env);
+    }
+
     if (pathname === "/api/health") {
-      return jsonResponse({ ok: true, service: "model-pulse", domain: SITE_DOMAIN, runtime: "cloudflare-workers" }, 200, 30);
+      return jsonResponse({ ok: true, service: "isitlobotomized", domain: SITE_DOMAIN, runtime: "cloudflare-workers" }, 200, 30);
     }
 
     if (pathname === "/api/pulse") {
@@ -60,6 +182,14 @@ export default {
       }
     }
 
-    return env.ASSETS.fetch(request);
+    const res = await env.ASSETS.fetch(request);
+    if (
+      request.method === "GET" &&
+      res.status === 200 &&
+      /^text\/html\s*(?:;|$)/i.test(res.headers.get("content-type") || "")
+    ) {
+      recordTrafficHit(request, env, ctx);
+    }
+    return res;
   },
 };
