@@ -1,5 +1,5 @@
 import { CACHE_TTL_MS, SITE_DOMAIN } from "./config.ts";
-import { getPulseSnapshot } from "./pulse.ts";
+import { computeFreshSnapshot } from "./pulse.ts";
 
 interface D1DatabaseLike {
   prepare(sql: string): {
@@ -347,7 +347,13 @@ export default {
     }
 
     if (pathname === "/api/pulse") {
-      const forceRefresh = url.searchParams.get("refresh") === "1";
+      const wantsRefresh = url.searchParams.get("refresh") === "1";
+      const suppliedKey = request.headers.get("x-automadic-key") || "";
+      const forceRefresh =
+        wantsRefresh &&
+        Boolean(env.STATS_KEY) &&
+        suppliedKey.length > 0 &&
+        (await sha256Hex(suppliedKey)) === (await sha256Hex(env.STATS_KEY!));
       const cacheKey = new Request(`${url.origin}/api/pulse`, { method: "GET" });
       const cache = (caches as unknown as { default: Cache }).default;
 
@@ -362,7 +368,7 @@ export default {
       if (!baseSnapshot) {
         try {
           const baselines = await readBaselines(env);
-          baseSnapshot = await getPulseSnapshot({ forceRefresh, baselines });
+          baseSnapshot = await computeFreshSnapshot(baselines);
           recordBaselineSnapshot(baseSnapshot, env, ctx);
           const ttlSec = Math.max(60, Math.floor(CACHE_TTL_MS / 1000));
           ctx.waitUntil(cache.put(cacheKey, jsonResponse(baseSnapshot, 200, ttlSec)));

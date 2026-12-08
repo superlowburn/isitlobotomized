@@ -1,7 +1,6 @@
 const cardsEl = document.getElementById("cards");
 const headlineEl = document.getElementById("headline");
 const updatedEl = document.getElementById("updated-label");
-const refreshBtn = document.getElementById("refresh-btn");
 const errorBanner = document.getElementById("error-banner");
 const eegBayEl = document.getElementById("eeg-bay");
 const eegTraceEl = document.getElementById("eeg-trace");
@@ -205,25 +204,17 @@ cardsEl.addEventListener("click", async (event) => {
   render(lastSnapshot);
 });
 
-async function loadPulse(force = false) {
-  refreshBtn.disabled = true;
-  refreshBtn.classList.add("spinning");
-
+async function loadPulse() {
   try {
-    const res = await fetch(force ? "/api/pulse?refresh=1" : "/api/pulse");
+    const res = await fetch("/api/pulse");
     if (!res.ok) throw new Error(`Server returned ${res.status}`);
     const data = await res.json();
     render(data);
   } catch (err) {
     errorBanner.textContent = `Couldn't refresh right now (${err.message}). We'll keep trying.`;
     errorBanner.classList.remove("hidden");
-  } finally {
-    refreshBtn.disabled = false;
-    refreshBtn.classList.remove("spinning");
   }
 }
-
-refreshBtn.addEventListener("click", () => loadPulse(true));
 
 const waitlistForm = document.getElementById("waitlist-form");
 const waitlistEmail = document.getElementById("waitlist-email");
@@ -263,6 +254,6 @@ if (waitlistForm && waitlistEmail && waitlistBtn && waitlistStatus) {
   });
 }
 
-// Initial load + gentle 5-minute auto-refresh
-loadPulse(false);
-setInterval(() => loadPulse(false), 5 * 60 * 1000);
+// Initial load + gentle 30-minute auto-refresh
+loadPulse();
+setInterval(() => loadPulse(), 30 * 60 * 1000);
