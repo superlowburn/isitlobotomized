@@ -1,8 +1,8 @@
 import { CACHE_TTL_MS, MODELS, WINDOW_HOURS } from "./config.ts";
-import { fetchAllSubreddits } from "./reddit.ts";
-import { buildPulseSnapshot, scoreModel } from "./scorer.ts";
+import { fetchAllSubreddits, fetchCommentsForPost } from "./reddit.ts";
+import { buildPulseSnapshot, classifyPost, evaluateComments, scoreModel } from "./scorer.ts";
 import { fetchAllOfficialStatuses } from "./status_pages.ts";
-import type { BaselineInfo, ModelConfig, PulseSnapshot } from "./types.ts";
+import type { BaselineInfo, ModelConfig, PulseSnapshot, RedditPost } from "./types.ts";
 
 let cachedSnapshot: PulseSnapshot | null = null;
 let cachedAtMs = 0;
@@ -16,13 +16,42 @@ export interface PulseOptions {
   baselines?: Partial<Record<ModelConfig["id"], BaselineInfo>>;
 }
 
-async function computeFreshSnapshot(baselines?: Partial<Record<ModelConfig["id"], BaselineInfo>>): Promise<PulseSnapshot> {
+export async function computeFreshSnapshot(baselines?: Partial<Record<ModelConfig["id"], BaselineInfo>>): Promise<PulseSnapshot> {
   const allSubreddits = MODELS.flatMap((m) => m.subreddits);
   const [bySubreddit, officialStatuses] = await Promise.all([
     fetchAllSubreddits(allSubreddits, WINDOW_HOURS),
     fetchAllOfficialStatuses(),
   ]);
   const nowSec = Math.floor(Date.now() / 1000);
+
+  // Comment corroboration: inspect top replies on up to 6 flagged complaint threads
+  const flaggedCandidates: RedditPost[] = [];
+  const seenIds = new Set<string>();
+  for (const model of MODELS) {
+    for (const sub of model.subreddits) {
+      for (const post of bySubreddit.get(sub)?.posts ?? []) {
+        if (seenIds.has(post.id) || post.numComments <= 0) continue;
+        const pre = classifyPost(post, nowSec);
+        if (pre.category === "nerf" || pre.category === "outage") {
+          seenIds.add(post.id);
+          flaggedCandidates.push(post);
+        }
+      }
+    }
+  }
+  const toCheck = flaggedCandidates
+    .sort((a, b) => b.numComments - a.numComments)
+    .slice(0, 4);
+  for (let i = 0; i < toCheck.length; i++) {
+    const post = toCheck[i];
+    const comments = await fetchCommentsForPost(post.id, 15);
+    if (comments.length > 0) {
+      post.commentConsensus = evaluateComments(comments);
+    }
+    if (i < toCheck.length - 1) {
+      await new Promise((r) => setTimeout(r, 300));
+    }
+  }
 
   const modelPulses = MODELS.map((model) => {
     const posts = model.subreddits.flatMap((sub) => bySubreddit.get(sub)?.posts ?? []);

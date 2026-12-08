@@ -1,6 +1,7 @@
 import type {
   BaselineInfo,
   ClassifiedPost,
+  CommentConsensus,
   ModelConfig,
   ModelPulse,
   OfficialStatus,
@@ -110,7 +111,7 @@ const OUTAGE_RULES: TopicRule[] = [
     patterns: [
       /\bis\s+(?:it|claude|chatgpt|openai|codex|gemini|deepseek)\s+down\b/i,
       /\b(?:down|outage)\s+(?:right\s+now|again|for\s+anyone|for\s+everyone)\b/i,
-      /\b(?:500|502|503|504|529)\s*(?:error|internal\s+server)?\b/i,
+      /\b(?:(?:http|status|error)\s*(?:500|502|503|504|529)|(?:500|502|503|504|529)\s*(?:error|internal\s+server|bad\s+gateway|service\s+unavailable|overloaded))\b/i,
       /\boverloaded\b/i,
       /\bat\s+capacity\b/i,
       /\bserver\s+error\b/i,
@@ -163,6 +164,33 @@ const NEGATION_NEAR_PRAISE = /\b(?:not|never|hardly|barely|no\s+longer|used\s+to
 
 const SELF_PROMO_PATTERN = /^(?:i\s+built|i\s+made|check\s+out\s+my|introducing\s+|launching\s+|showoff|my\s+new\s+(?:app|tool|project))/i;
 
+const BENCHMARK_OR_GUIDE_PATTERN = /\b(?:benchmarked?|benchmarks?|guide|tutorial|how\s+i|workflow|lessons?\s+learned|tips?\s+for|compared?|comparison|experiment|deep\s+dive)\b/i;
+
+const COMMENT_CORROBORATE_PATTERNS: RegExp[] = [
+  /\b(?:same\s+here|me\s+too|happening\s+to\s+me|experiencing\s+this|seeing\s+this\s+too|noticed\s+this\s+too|glad\s+it's\s+not\s+just\s+me|not\s+just\s+you|confirmed|can\s+confirm|100%\s+agree|thought\s+i\s+was\s+going\s+crazy)\b/i,
+  /\byes[,.!]?\s+(?:it|claude|chatgpt|codex|gemini|deepseek)\s+(?:is|has|feels?|keeps?)\b/i,
+];
+
+const COMMENT_DISPUTE_PATTERNS: RegExp[] = [
+  /\b(?:works?\s+fine|working\s+fine|no\s+issues?\s+(?:for\s+me|here|on\s+my\s+end)|haven't\s+noticed|not\s+seeing\s+this|skill\s+issue|prompt\s+issue|fine\s+for\s+me|placebo|user\s+error|works?\s+great\s+for\s+me)\b/i,
+];
+
+export function evaluateComments(comments: string[]): CommentConsensus {
+  let corroborated = 0;
+  let disputed = 0;
+  for (const body of comments) {
+    const isDispute = COMMENT_DISPUTE_PATTERNS.some((re) => re.test(body));
+    const isCorroborate = !isDispute && COMMENT_CORROBORATE_PATTERNS.some((re) => re.test(body));
+    if (isDispute) disputed++;
+    else if (isCorroborate) corroborated++;
+  }
+  let verdict: CommentConsensus["verdict"] = "none";
+  if (corroborated >= 2 && corroborated > disputed) verdict = "corroborated";
+  else if (disputed >= 2 && disputed > corroborated) verdict = "disputed";
+  else if (corroborated > 0 && disputed > 0) verdict = "mixed";
+  return { corroborated, disputed, totalChecked: comments.length, verdict };
+}
+
 function matchRules(text: string, rules: TopicRule[]): { topics: string[]; weight: number } {
   const topics: string[] = [];
   let weight = 0;
@@ -191,6 +219,13 @@ export function classifyPost(post: RedditPost, nowSec = Math.floor(Date.now() / 
   const fullNerf = matchRules(fullText, NERF_RULES);
   const titleOutage = matchRules(titleText, OUTAGE_RULES);
   const fullOutage = matchRules(fullText, OUTAGE_RULES);
+
+  // Benchmark/guide/tutorial posts shouldn't trigger nerf/outage from casual body mentions alone
+  const isGuideOrBenchmark = BENCHMARK_OR_GUIDE_PATTERN.test(titleText);
+  const hasTitleComplaint = titleNerf.weight > 0 || titleOutage.weight > 0;
+  if (isGuideOrBenchmark && !hasTitleComplaint) {
+    return { post, category: "neutral", weight: 0, matchedTopics: [] };
+  }
 
   const nerfScore = titleNerf.weight * 1.4 + fullNerf.weight;
   const outageScore = titleOutage.weight * 1.3 + fullOutage.weight;
@@ -224,10 +259,25 @@ export function classifyPost(post: RedditPost, nowSec = Math.floor(Date.now() / 
     baseWeight = 1;
   }
 
+  let consensusMultiplier = 1;
+  if (category === "nerf" || category === "outage") {
+    const cc = post.commentConsensus;
+    if (cc) {
+      if (cc.verdict === "corroborated") {
+        consensusMultiplier = 1.25;
+      } else if (cc.verdict === "disputed") {
+        if (cc.disputed >= 3 && cc.corroborated === 0) {
+          return { post, category: "neutral", weight: 0, matchedTopics: [] };
+        }
+        consensusMultiplier = 0.4;
+      }
+    }
+  }
+
   return {
     post,
     category,
-    weight: baseWeight * recencyMultiplier * engagementMultiplier,
+    weight: baseWeight * recencyMultiplier * engagementMultiplier * consensusMultiplier,
     matchedTopics,
   };
 }
@@ -420,6 +470,9 @@ export function scoreModel(
       topics: c.matchedTopics,
       score: c.post.score,
       numComments: c.post.numComments,
+      ...(c.post.commentConsensus && c.post.commentConsensus.totalChecked > 0
+        ? { commentConsensus: c.post.commentConsensus }
+        : {}),
     }));
 
   const baseSummary = buildPlainSummary(model.name, status, topThemes, counts);

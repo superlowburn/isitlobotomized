@@ -4,7 +4,7 @@ const env = typeof process !== "undefined" && process.env ? process.env : {};
 
 export const SITE_DOMAIN = env.SITE_DOMAIN || "isitlobotomized.automadic.ai";
 export const PORT = Number(env.PORT || 3456);
-export const CACHE_TTL_MS = Number(env.CACHE_TTL_MS || 5 * 60 * 1000); // 5 minutes
+export const CACHE_TTL_MS = Number(env.CACHE_TTL_MS || 30 * 60 * 1000); // 30 minutes
 export const WINDOW_HOURS = 24;
 export const POSTS_PER_SUBREDDIT = 65;
 

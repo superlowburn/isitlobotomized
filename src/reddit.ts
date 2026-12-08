@@ -2,62 +2,8 @@ import { POSTS_PER_SUBREDDIT, WINDOW_HOURS } from "./config.ts";
 import type { RedditPost } from "./types.ts";
 
 const ARCTIC_SHIFT_BASE = "https://arctic-shift.photon-reddit.com/api/posts/search";
+const ARCTIC_SHIFT_COMMENTS = "https://arctic-shift.photon-reddit.com/api/comments/search";
 const USER_AGENT = "isitlobotomized/0.1 (https://isitlobotomized.automadic.ai)";
-
-function decodeXmlEntities(str: string): string {
-  return str
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;|&apos;/g, "'");
-}
-
-async function fetchSubredditRssFallback(subreddit: string, afterUtc: number): Promise<RedditPost[]> {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 7000);
-  try {
-    const res = await fetch(`https://www.reddit.com/r/${encodeURIComponent(subreddit)}/new/.rss?limit=40`, {
-      headers: { "User-Agent": USER_AGENT, Accept: "application/atom+xml, application/xml, text/xml" },
-      signal: controller.signal,
-    });
-    clearTimeout(timeout);
-    if (!res.ok) return [];
-    const xml = await res.text();
-    const entries = xml.match(/<entry>[\s\S]*?<\/entry>/g) || [];
-    const posts: RedditPost[] = [];
-    for (const entry of entries) {
-      const idMatch = entry.match(/<id>([^<]+)<\/id>/);
-      const titleMatch = entry.match(/<title[^>]*>([\s\S]*?)<\/title>/);
-      const linkMatch = entry.match(/<link[^>]*href="([^"]+)"/);
-      const updatedMatch = entry.match(/<(?:published|updated)>([^<]+)<\/(?:published|updated)>/);
-      const contentMatch = entry.match(/<content[^>]*>([\s\S]*?)<\/content>/);
-      if (!idMatch || !titleMatch) continue;
-      const createdUtc = updatedMatch ? Math.floor(Date.parse(updatedMatch[1]) / 1000) : Math.floor(Date.now() / 1000);
-      if (Number.isFinite(createdUtc) && createdUtc < afterUtc) continue;
-      const rawLink = linkMatch ? decodeXmlEntities(linkMatch[1]) : `https://www.reddit.com/r/${subreddit}/`;
-      const permalink = rawLink.replace(/^https?:\/\/(?:www\.)?reddit\.com/i, "");
-      const bodyText = contentMatch
-        ? decodeXmlEntities(contentMatch[1]).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 1400)
-        : "";
-      posts.push({
-        id: idMatch[1].replace(/^t3_/, ""),
-        subreddit,
-        title: decodeXmlEntities(titleMatch[1]).trim(),
-        selftext: bodyText,
-        createdUtc: Number.isFinite(createdUtc) ? createdUtc : Math.floor(Date.now() / 1000),
-        score: 1,
-        numComments: 0,
-        permalink,
-        url: rawLink,
-      });
-    }
-    return posts;
-  } catch {
-    clearTimeout(timeout);
-    return [];
-  }
-}
 
 interface ArcticShiftPost {
   id?: string;
@@ -145,11 +91,6 @@ export async function fetchSubredditPosts(
           lastGoodBySubreddit.set(subreddit, posts);
           return { posts, stale: false };
         }
-        const rssPosts = await fetchSubredditRssFallback(subreddit, after);
-        if (rssPosts.length > 0) {
-          lastGoodBySubreddit.set(subreddit, rssPosts);
-          return { posts: rssPosts, stale: false };
-        }
         return { posts: lastGoodBySubreddit.get(subreddit) ?? [], stale: lastGoodBySubreddit.has(subreddit) };
       }
 
@@ -160,11 +101,6 @@ export async function fetchSubredditPosts(
     } catch (err) {
       if (attempt === retryDelays.length) {
         console.warn(`[reddit] Failed to fetch r/${subreddit}:`, err instanceof Error ? err.message : err);
-        const rssPosts = await fetchSubredditRssFallback(subreddit, after);
-        if (rssPosts.length > 0) {
-          lastGoodBySubreddit.set(subreddit, rssPosts);
-          return { posts: rssPosts, stale: false };
-        }
         const cached = lastGoodBySubreddit.get(subreddit);
         if (cached) {
           return { posts: cached, stale: true };
@@ -177,6 +113,35 @@ export async function fetchSubredditPosts(
   }
 
   return { posts: lastGoodBySubreddit.get(subreddit) ?? [], stale: true };
+}
+
+export async function fetchCommentsForPost(postId: string, limit = 15): Promise<string[]> {
+  if (!postId) return [];
+  const cleanId = postId.replace(/^t3_/, "");
+  const params = new URLSearchParams({
+    link_id: cleanId,
+    limit: String(limit),
+    sort: "desc",
+  });
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 3500);
+  try {
+    const res = await fetch(`${ARCTIC_SHIFT_COMMENTS}?${params.toString()}`, {
+      headers: { "User-Agent": USER_AGENT, Accept: "application/json" },
+      signal: controller.signal,
+    });
+    clearTimeout(timeout);
+    if (!res.ok) return [];
+    const json = (await res.json()) as { data?: Array<{ author?: string; body?: string }> };
+    const rows = Array.isArray(json.data) ? json.data : [];
+    return rows
+      .filter((c) => c.author !== "AutoModerator" && c.body && c.body !== "[deleted]" && c.body !== "[removed]")
+      .map((c) => String(c.body).trim().slice(0, 600))
+      .filter(Boolean);
+  } catch {
+    clearTimeout(timeout);
+    return [];
+  }
 }
 
 export async function fetchAllSubreddits(

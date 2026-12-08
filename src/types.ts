@@ -12,6 +12,13 @@ export interface ModelConfig {
   keywords: string[];
 }
 
+export interface CommentConsensus {
+  corroborated: number;
+  disputed: number;
+  totalChecked: number;
+  verdict: "corroborated" | "disputed" | "mixed" | "none";
+}
+
 export interface RedditPost {
   id: string;
   subreddit: string;
@@ -22,6 +29,7 @@ export interface RedditPost {
   numComments: number;
   permalink: string;
   url: string;
+  commentConsensus?: CommentConsensus;
 }
 
 export interface ClassifiedPost {
@@ -41,6 +49,7 @@ export interface ReceiptPost {
   topics: string[];
   score: number;
   numComments: number;
+  commentConsensus?: CommentConsensus;
 }
 
 export interface OfficialStatus {

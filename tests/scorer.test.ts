@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { MODELS } from "../src/config.ts";
-import { buildHeadline, classifyPost, scoreModel } from "../src/scorer.ts";
+import { buildHeadline, classifyPost, evaluateComments, scoreModel } from "../src/scorer.ts";
 import type { RedditPost } from "../src/types.ts";
 
 const NOW = 1_800_000_000;
@@ -73,6 +73,67 @@ describe("classifyPost", () => {
       NOW,
     );
     expect(res.category).toBe("neutral");
+  });
+
+  test("ignores benchmark/guide posts mentioning slow or 500 in body", () => {
+    const res = classifyPost(
+      makePost({
+        id: "6",
+        title: "I benchmarked Claude Code on file jobs with and without a CLI skill: 144/144 correct with it, 7 wrong files out of 96 without",
+        selftext: "Tested across 500 file operations; without the skill it was super slow and hit timing out once.",
+      }),
+      NOW,
+    );
+    expect(res.category).toBe("neutral");
+  });
+
+  test("does not trigger outage on bare number 500 without HTTP/error context", () => {
+    const bare = classifyPost(
+      makePost({
+        id: "7",
+        title: "Ran 500 prompts through Claude today",
+      }),
+      NOW,
+    );
+    expect(bare.category).toBe("neutral");
+
+    const realErr = classifyPost(
+      makePost({
+        id: "8",
+        title: "Getting HTTP 500 on every Claude request",
+      }),
+      NOW,
+    );
+    expect(realErr.category).toBe("outage");
+  });
+
+  test("comment corroboration boosts weight and strong dispute downgrades lone-wolf rants", () => {
+    const corroborated = evaluateComments([
+      "Same here, happening to me all morning",
+      "Glad it's not just me, confirmed on Pro",
+    ]);
+    expect(corroborated.verdict).toBe("corroborated");
+
+    const disputed = evaluateComments([
+      "Works fine for me",
+      "No issues here, probably a prompt issue",
+      "Skill issue honestly, working fine",
+    ]);
+    expect(disputed.verdict).toBe("disputed");
+
+    const base = classifyPost(makePost({ id: "9", title: "Claude feels nerfed today" }), NOW);
+    const boosted = classifyPost(
+      makePost({ id: "9b", title: "Claude feels nerfed today", commentConsensus: corroborated }),
+      NOW,
+    );
+    const downgraded = classifyPost(
+      makePost({ id: "9c", title: "Claude feels nerfed today", commentConsensus: disputed }),
+      NOW,
+    );
+
+    expect(boosted.category).toBe("nerf");
+    expect(boosted.weight).toBeGreaterThan(base.weight);
+    expect(downgraded.category).toBe("neutral");
   });
 });
 

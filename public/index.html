@@ -4,10 +4,27 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>IsItLobotomized — Is your AI lobotomized today?</title>
+    <link rel="canonical" href="https://isitlobotomized.automadic.ai/" />
     <meta
       name="description"
-      content="Live brainwave check on whether Claude, ChatGPT &amp; Codex, Gemini, or DeepSeek feels nerfed today, combining Reddit chatter, official status pages, and crowd reports."
+      content="Live check on whether Claude, ChatGPT/Codex, Gemini, or DeepSeek feels nerfed today—combining Reddit chatter, official status pages, and baselines."
     />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "IsItLobotomized",
+        "url": "https://isitlobotomized.automadic.ai/",
+        "applicationCategory": "DeveloperApplication",
+        "operatingSystem": "Web",
+        "description": "Live status monitor tracking whether Claude, ChatGPT/Codex, Gemini, or DeepSeek shows elevated degradation or nerf reports compared to a 14-day rolling baseline.",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        }
+      }
+    </script>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="stylesheet" href="/styles.css" />
   </head>
@@ -26,10 +43,6 @@
         </div>
         <div class="topbar-actions">
           <span id="updated-label" class="updated-label">Scanning feeds…</span>
-          <button id="refresh-btn" class="refresh-btn" type="button" title="Run a fresh scan now">
-            <span class="refresh-icon" aria-hidden="true">↻</span>
-            <span>Re-scan</span>
-          </button>
         </div>
       </header>
 
