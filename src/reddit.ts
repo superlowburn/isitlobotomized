@@ -60,6 +60,7 @@ const RETRY_DELAYS_MS = [1500, 4000, 9000];
 
 async function fetchPage(params: URLSearchParams): Promise<ArcticShiftPost[] | null> {
   const url = `${ARCTIC_SHIFT_BASE}?${params.toString()}`;
+  let lastFailure = "";
   for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt++) {
     try {
       const controller = new AbortController();
@@ -69,17 +70,19 @@ async function fetchPage(params: URLSearchParams): Promise<ArcticShiftPost[] | n
         signal: controller.signal,
       });
       clearTimeout(timeout);
+      const body = await res.text();
       if (res.ok) {
-        const json = (await res.json()) as ArcticShiftResponse;
+        const json = JSON.parse(body) as ArcticShiftResponse;
         if (Array.isArray(json.data)) return json.data;
-      } else if (!(res.status === 422 || res.status === 429 || res.status >= 500)) {
-        return null;
       }
-    } catch {
-      // network error or abort: retry
+      lastFailure = `HTTP ${res.status} ${body.slice(0, 100)}`;
+      if (!res.ok && !(res.status === 422 || res.status === 429 || res.status >= 500)) break;
+    } catch (err) {
+      lastFailure = err instanceof Error ? err.message : String(err);
     }
     if (attempt < RETRY_DELAYS_MS.length) await sleep(RETRY_DELAYS_MS[attempt]);
   }
+  console.warn(`[reddit] ${params.get("subreddit")} failed: ${lastFailure}`);
   return null;
 }
 
@@ -93,7 +96,6 @@ export async function fetchSubredditPosts(subreddit: string, windowHours = WINDO
     if (before !== null) params.set("before", String(before));
     const rows = await fetchPage(params);
     if (rows === null) {
-      console.warn(`[reddit] r/${subreddit} page ${page} failed after retries`);
       return { posts, complete: false };
     }
     for (const row of rows) {

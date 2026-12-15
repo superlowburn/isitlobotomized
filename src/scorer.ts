@@ -333,13 +333,38 @@ function buildPlainSummary(
   return `Lots of grumbling right now — people are reporting ${themePhrase}.`;
 }
 
-function getVerdict(status: PulseStatus, counts: ModelPulse["counts"]): string {
+function getVerdict(status: PulseStatus, communityStatus: PulseStatus, counts: ModelPulse["counts"]): string {
+  if (status !== communityStatus) return "Official incident";
   if (status === "unknown") return "Not enough data";
   if (status === "green") {
     return counts.praiseReports >= 2 ? "Cooking" : "Looking solid";
   }
   if (status === "yellow") return "Hit or miss";
   return "Rough day";
+}
+
+/** An official incident sets a floor on the Reddit-only status: major or critical is red, minor at least yellow. */
+function fuseOfficialStatus(communityStatus: PulseStatus, official: OfficialStatus | null): PulseStatus {
+  if (official?.indicator === "major" || official?.indicator === "critical") return "red";
+  if (official?.indicator === "minor" && (communityStatus === "green" || communityStatus === "unknown")) return "yellow";
+  return communityStatus;
+}
+
+/** Final color, verdict and summary. Reddit is described by its own color, so an incident never invents complaints. */
+export function presentModel(
+  modelName: string,
+  communityStatus: PulseStatus,
+  topThemes: string[],
+  counts: ModelPulse["counts"],
+  official: OfficialStatus | null,
+): Pick<ModelPulse, "status" | "verdict" | "summary"> {
+  const status = fuseOfficialStatus(communityStatus, official);
+  const base = buildPlainSummary(modelName, communityStatus, topThemes, counts);
+  return {
+    status,
+    verdict: getVerdict(status, communityStatus, counts),
+    summary: official && official.indicator !== "none" ? `Official status: ${official.description}. ${base}` : base,
+  };
 }
 
 export function scoreModel(
@@ -447,16 +472,9 @@ export function scoreModel(
     else if (status === "yellow" && baselineRatio >= 3.0 && totalComplaints >= 5) status = "red";
   }
 
-  // Official status-page fusion (overrides/floors status when provider reports live incident)
   const communityStatus = status;
   const officialStatus = extras?.officialStatus ?? null;
-  if (officialStatus) {
-    if (officialStatus.indicator === "major" || officialStatus.indicator === "critical") {
-      status = "red";
-    } else if (officialStatus.indicator === "minor" && (status === "green" || status === "unknown")) {
-      status = "yellow";
-    }
-  }
+  status = fuseOfficialStatus(communityStatus, officialStatus);
 
   const topThemes = Array.from(themeCounts.entries())
     .sort((a, b) => b[1] - a[1])
@@ -497,12 +515,6 @@ export function scoreModel(
         : {}),
     }));
 
-  // Describe Reddit by its own color, so an official incident never invents user complaints
-  const baseSummary = buildPlainSummary(model.name, communityStatus, topThemes, counts);
-  const summary =
-    officialStatus && officialStatus.indicator !== "none"
-      ? `Official status: ${officialStatus.description}. ${baseSummary}`
-      : baseSummary;
   const windowHours = extras?.windowHours ?? 24;
   const oldest = uniquePosts.reduce((min, p) => Math.min(min, p.createdUtc), nowSec);
   const coverageHours = Math.min(windowHours, Math.round(((nowSec - oldest) / 3600) * 10) / 10);
@@ -511,9 +523,8 @@ export function scoreModel(
     id: model.id,
     name: model.name,
     subtitle: model.subtitle,
-    status,
-    verdict: getVerdict(status, counts),
-    summary,
+    ...presentModel(model.name, communityStatus, topThemes, counts, officialStatus),
+    communityStatus,
     topThemes,
     counts,
     healthScore,

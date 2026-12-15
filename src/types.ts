@@ -69,6 +69,8 @@ export interface ModelPulse {
   name: string;
   subtitle: string;
   status: PulseStatus;
+  /** Status from Reddit alone, before official incidents are applied */
+  communityStatus: PulseStatus;
   verdict: string;
   summary: string;
   topThemes: string[];
