@@ -1,5 +1,5 @@
-import { CACHE_TTL_MS, SITE_DOMAIN } from "./config.ts";
-import { computeFreshSnapshot } from "./pulse.ts";
+import { SITE_DOMAIN } from "./config.ts";
+import type { PulseSnapshot } from "./types.ts";
 
 interface D1DatabaseLike {
   prepare(sql: string): {
@@ -48,7 +48,7 @@ function recordBaselineSnapshot(snapshot: any, env: WorkerEnv, ctx: { waitUntil(
   if (!env?.DB || !Array.isArray(snapshot?.models)) return;
   const bucket = currentHourBucket();
   const writes = snapshot.models
-    .filter((m: any) => VALID_MODELS.has(m.id) && (m.counts?.totalScanned || 0) > 0)
+    .filter((m: any) => VALID_MODELS.has(m.id) && !m.stale && m.status !== "unknown")
     .map((m: any) =>
       Promise.resolve(
         env.DB!.prepare(
@@ -67,6 +67,46 @@ function recordBaselineSnapshot(snapshot: any, env: WorkerEnv, ctx: { waitUntil(
   if (writes.length && ctx && typeof ctx.waitUntil === "function") {
     ctx.waitUntil(Promise.all(writes));
   }
+}
+
+// One row holds the last snapshot the cron built; visitors read it instead of fetching Reddit.
+async function readStoredSnapshot(env: WorkerEnv): Promise<PulseSnapshot | null> {
+  if (!env?.DB) return null;
+  try {
+    const { results } = await env.DB.prepare("SELECT json FROM lobo_snapshot WHERE id = 1").all();
+    return results?.[0]?.json ? (JSON.parse(results[0].json) as PulseSnapshot) : null;
+  } catch {
+    return null; // table not created yet: the first refresh creates it
+  }
+}
+
+async function keyMatches(request: Request, env: WorkerEnv): Promise<boolean> {
+  const supplied = request.headers.get("x-automadic-key");
+  if (!env?.STATS_KEY || !supplied) return false;
+  const [a, b] = await Promise.all([sha256Hex(supplied), sha256Hex(env.STATS_KEY)]);
+  return a === b;
+}
+
+/**
+ * The fetch runs on VGER (bin/push-snapshot.ts): Arctic Shift answers 429 to Cloudflare's shared egress IPs.
+ * This endpoint only stores what VGER built.
+ */
+async function handleSnapshotPush(request: Request, env: WorkerEnv, ctx: { waitUntil(p: Promise<unknown>): void }): Promise<Response> {
+  if (!(await keyMatches(request, env))) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  if (!env.DB) return Response.json({ error: "No database" }, { status: 503 });
+  const snapshot = (await request.json().catch(() => null)) as PulseSnapshot | null;
+  const ids = Array.isArray(snapshot?.models) ? snapshot!.models.map((m) => m.id) : [];
+  if (!snapshot?.generatedAt || ids.length !== VALID_MODELS.size || !ids.every((id) => VALID_MODELS.has(id))) {
+    return Response.json({ error: "Malformed snapshot" }, { status: 400 });
+  }
+  await env.DB.prepare(
+    "CREATE TABLE IF NOT EXISTS lobo_snapshot (id INTEGER PRIMARY KEY CHECK (id = 1), json TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')))",
+  ).all();
+  await env.DB.prepare("INSERT OR REPLACE INTO lobo_snapshot (id, json, created_at) VALUES (1, ?, datetime('now'))")
+    .bind(JSON.stringify(snapshot))
+    .run();
+  recordBaselineSnapshot(snapshot, env, ctx);
+  return Response.json({ ok: true, generatedAt: snapshot.generatedAt }, { headers: { "Cache-Control": "no-store" } });
 }
 
 async function readCrowdVotes1h(env: WorkerEnv): Promise<Record<string, number>> {
@@ -338,6 +378,14 @@ export default {
       return handleWaitlistSignup(request, env);
     }
 
+    if (request.method === "POST" && pathname === "/api/snapshot") {
+      return handleSnapshotPush(request, env, ctx);
+    }
+
+    if (request.method === "GET" && pathname === "/api/baselines") {
+      return jsonResponse(await readBaselines(env), 200, 300);
+    }
+
     if (request.method === "POST" && pathname === "/api/vote") {
       return handleVote(request, env);
     }
@@ -347,38 +395,23 @@ export default {
     }
 
     if (pathname === "/api/pulse") {
-      const wantsRefresh = url.searchParams.get("refresh") === "1";
-      const suppliedKey = request.headers.get("x-automadic-key") || "";
-      const forceRefresh =
-        wantsRefresh &&
-        Boolean(env.STATS_KEY) &&
-        suppliedKey.length > 0 &&
-        (await sha256Hex(suppliedKey)) === (await sha256Hex(env.STATS_KEY!));
       const cacheKey = new Request(`${url.origin}/api/pulse`, { method: "GET" });
       const cache = (caches as unknown as { default: Cache }).default;
 
       let baseSnapshot: any = null;
-      if (!forceRefresh) {
-        const cached = await cache.match(cacheKey);
-        if (cached) {
-          baseSnapshot = await cached.json().catch(() => null);
-        }
-      }
-
+      const cached = await cache.match(cacheKey);
+      if (cached) baseSnapshot = await cached.json().catch(() => null);
       if (!baseSnapshot) {
-        try {
-          const baselines = await readBaselines(env);
-          baseSnapshot = await computeFreshSnapshot(baselines);
-          recordBaselineSnapshot(baseSnapshot, env, ctx);
-          const ttlSec = Math.max(60, Math.floor(CACHE_TTL_MS / 1000));
-          ctx.waitUntil(cache.put(cacheKey, jsonResponse(baseSnapshot, 200, ttlSec)));
-        } catch (err) {
-          return jsonResponse(
-            { error: "Could not load live pulse right now", detail: err instanceof Error ? err.message : String(err) },
-            503,
-            10,
-          );
-        }
+        // Serve the last stored snapshot at any age; each card shows how old its data is.
+        baseSnapshot = await readStoredSnapshot(env);
+        if (!baseSnapshot) return jsonResponse({ error: "No pulse stored yet" }, 503, 10);
+        // Only a miss fills the cache; re-putting on hits would keep a 60s entry alive forever.
+        ctx.waitUntil(
+          cache.put(
+            cacheKey,
+            new Response(JSON.stringify(baseSnapshot), { headers: { "Content-Type": "application/json", "Cache-Control": "max-age=60" } }),
+          ),
+        );
       }
 
       // Attach live isolated crowd votes (never alters core status/score)

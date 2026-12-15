@@ -45,7 +45,7 @@ function renderCard(model) {
   const receiptsCount = model.receipts.length;
 
   const themesHtml =
-    model.topThemes.length > 0 && model.status !== "green"
+    model.topThemes.length > 0 && ["yellow", "red"].includes(model.communityStatus ?? model.status)
       ? `<div class="themes">${model.topThemes
           .map((t) => `<span class="theme-tag">${escapeHtml(t)}</span>`)
           .join("")}</div>`
@@ -73,17 +73,21 @@ function renderCard(model) {
         </ul>`
       : "";
 
+  const hours = Math.max(1, Math.round(model.coverageHours || 0));
+  const asOf = model.stale && model.dataAsOf ? `, as of ${timeAgo(Math.floor(Date.parse(model.dataAsOf) / 1000))}` : "";
   const scannedText =
     model.counts.totalScanned > 0
-      ? `${model.counts.totalScanned} posts checked${model.stale ? " (cached)" : ""}`
-      : "Waiting for fresh posts";
+      ? `${model.counts.totalScanned} posts from the last ${hours}h${asOf}`
+      : "No recent posts loaded";
 
   const toggleHtml =
     receiptsCount > 0
       ? `<button class="receipts-toggle" type="button" data-model="${escapeHtml(model.id)}" aria-expanded="${isOpen}">
           ${isOpen ? "Hide receipts ▴" : `See the receipts (${receiptsCount}) ▾`}
         </button>`
-      : `<span>All quiet</span>`;
+      : model.counts.totalScanned > 0
+        ? `<span>All quiet</span>`
+        : "";
 
   const officialBadge =
     model.officialStatus && model.officialStatus.indicator !== "none"
