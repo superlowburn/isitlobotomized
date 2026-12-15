@@ -238,6 +238,30 @@ describe("scoreModel", () => {
     const empty = MODELS.map((m) => scoreModel(m, [], false, NOW));
     expect(buildHeadline(empty).headline).toContain("Not enough fresh data");
   });
+
+  test("requires at least 15 scanned posts before baseline ratio escalates status", () => {
+    const complaints: RedditPost[] = Array.from({ length: 3 }, (_, i) =>
+      makePost({
+        id: `b${i}`,
+        title: `Thread about Claude response latency ${i}`,
+        selftext: "Responses are super slow on my end today.",
+        createdUtc: NOW - 16 * 3600,
+        score: 0,
+        numComments: 0,
+      }),
+    );
+    const baseline = { avgComplaintRate: 0.05, samples: 12 };
+
+    const thin = scoreModel(claude, [...complaints, ...filler(9, "thin")], false, NOW, { baseline });
+    expect(thin.counts.totalScanned).toBe(12);
+    expect(thin.baselineRatio).toBeGreaterThanOrEqual(2.2);
+    expect(thin.status).toBe("green");
+
+    const sufficient = scoreModel(claude, [...complaints, ...filler(12, "suff")], false, NOW, { baseline });
+    expect(sufficient.counts.totalScanned).toBe(15);
+    expect(sufficient.baselineRatio).toBeGreaterThanOrEqual(2.2);
+    expect(sufficient.status).toBe("yellow");
+  });
 });
 
 describe("isAboutModel", () => {

@@ -12,5 +12,8 @@
   },
   "bin": {
     "model-pulse": "bin/model-pulse.ts"
+  },
+  "dependencies": {
+    "@resvg/resvg-wasm": "^2.6.2"
   }
 }

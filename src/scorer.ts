@@ -466,8 +466,8 @@ export function scoreModel(
     status = "yellow";
   }
 
-  // 14-day rolling baseline spike elevation (only when enough baseline history exists)
-  if (status !== "unknown" && baselineRatio !== null && baselineRatio >= 2.2 && totalComplaints >= 3) {
+  // 14-day rolling baseline spike elevation (only when enough baseline history and sample volume exist)
+  if (status !== "unknown" && totalScanned >= 15 && baselineRatio !== null && baselineRatio >= 2.2 && totalComplaints >= 3) {
     if (status === "green") status = "yellow";
     else if (status === "yellow" && baselineRatio >= 3.0 && totalComplaints >= 5) status = "red";
   }

@@ -1,5 +1,13 @@
+import {
+  renderBadgeSvg,
+  renderCardPng,
+  renderCardSvg,
+  renderModelPageHtml,
+  resolveModelSlug,
+  sanitizeReceiptBucket,
+} from "./cards.ts";
 import { SITE_DOMAIN } from "./config.ts";
-import type { PulseSnapshot } from "./types.ts";
+import type { ModelPulse, PulseSnapshot } from "./types.ts";
 
 interface D1DatabaseLike {
   prepare(sql: string): {
@@ -344,6 +352,176 @@ async function handleTrafficStats(request: Request, env: WorkerEnv): Promise<Res
   );
 }
 
+function getEdgeCache(): Cache | null {
+  const g = globalThis as unknown as { caches?: { default?: Cache } };
+  return g.caches?.default ?? null;
+}
+
+async function loadCachedSnapshot(
+  origin: string,
+  env: WorkerEnv,
+  ctx: { waitUntil(p: Promise<unknown>): void },
+): Promise<PulseSnapshot | null> {
+  const cache = getEdgeCache();
+  const cacheKey = new Request(`${origin}/api/pulse`, { method: "GET" });
+
+  let baseSnapshot: PulseSnapshot | null = null;
+  if (cache) {
+    const cached = await cache.match(cacheKey);
+    if (cached) baseSnapshot = (await cached.json().catch(() => null)) as PulseSnapshot | null;
+  }
+  if (!baseSnapshot) {
+    // Serve the last stored snapshot at any age; each card shows how old its data is.
+    baseSnapshot = await readStoredSnapshot(env);
+    if (!baseSnapshot) return null;
+    // Only a miss fills the cache; re-putting on hits would keep a 60s entry alive forever.
+    if (cache && ctx && typeof ctx.waitUntil === "function") {
+      ctx.waitUntil(
+        cache.put(
+          cacheKey,
+          new Response(JSON.stringify(baseSnapshot), {
+            headers: { "Content-Type": "application/json", "Cache-Control": "max-age=60" },
+          }),
+        ),
+      );
+    }
+  }
+  return baseSnapshot;
+}
+
+function findModelInSnapshot(snapshot: PulseSnapshot, modelId: ModelPulse["id"]): ModelPulse | null {
+  return (snapshot.models || []).find((m) => m.id === modelId) ?? null;
+}
+
+const MODEL_PAGE_RE = /^\/([a-z0-9_-]+)\/?$/i;
+const OG_PNG_RE = /^\/og\/([^/]+)\.png$/i;
+const CARD_SVG_RE = /^\/card\/([^/]+)\.svg$/i;
+const BADGE_SVG_RE = /^\/badge\/([^/]+)\.svg$/i;
+
+async function handleCardAsset(
+  kind: "og" | "card" | "badge",
+  slug: string,
+  url: URL,
+  method: string,
+  env: WorkerEnv,
+  ctx: { waitUntil(p: Promise<unknown>): void },
+): Promise<Response> {
+  const resolved = resolveModelSlug(slug);
+  if (!resolved) {
+    return new Response("Not found", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8" } });
+  }
+  const ext = kind === "og" ? "png" : "svg";
+  if (resolved.redirect) {
+    return Response.redirect(`${url.origin}/${kind}/${resolved.id}.${ext}${url.search}`, 301);
+  }
+
+  const bucket = sanitizeReceiptBucket(url.searchParams.get("t"));
+  const cache = getEdgeCache();
+  const cacheKey = new Request(`${url.origin}/${kind}/${resolved.id}.${ext}?t=${bucket}`, { method: "GET" });
+
+  if (cache) {
+    const cached = await cache.match(cacheKey);
+    if (cached) {
+      return method === "HEAD" ? new Response(null, { status: cached.status, headers: cached.headers }) : cached;
+    }
+  }
+
+  const snapshot = await loadCachedSnapshot(url.origin, env, ctx);
+  if (!snapshot) {
+    return new Response("No pulse stored yet", {
+      status: 503,
+      headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" },
+    });
+  }
+
+  const model = findModelInSnapshot(snapshot, resolved.id);
+  if (!model) {
+    return new Response("Model data unavailable", {
+      status: 503,
+      headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" },
+    });
+  }
+
+  const headers: Record<string, string> = {
+    "Cache-Control": "public, max-age=300, stale-while-revalidate=300",
+    ...CORS_HEADERS,
+  };
+
+  let body: Uint8Array | string;
+  if (kind === "og") {
+    headers["Content-Type"] = "image/png";
+    body = await renderCardPng(model, snapshot);
+  } else if (kind === "card") {
+    headers["Content-Type"] = "image/svg+xml; charset=utf-8";
+    body = renderCardSvg(model, snapshot);
+  } else {
+    headers["Content-Type"] = "image/svg+xml; charset=utf-8";
+    body = renderBadgeSvg(model);
+  }
+
+  const response = new Response(body, { status: 200, headers });
+  if (cache && ctx && typeof ctx.waitUntil === "function") {
+    ctx.waitUntil(cache.put(cacheKey, response.clone()));
+  }
+  return method === "HEAD" ? new Response(null, { status: 200, headers }) : response;
+}
+
+async function handleModelPage(
+  modelId: ModelPulse["id"],
+  request: Request,
+  url: URL,
+  env: WorkerEnv,
+  ctx: { waitUntil(p: Promise<unknown>): void },
+): Promise<Response> {
+  if (request.method === "GET") {
+    recordTrafficHit(request, env, ctx);
+  }
+
+  const bucket = sanitizeReceiptBucket(url.searchParams.get("t"));
+  const cache = getEdgeCache();
+  const cacheKey = new Request(`${url.origin}/${modelId}?t=${bucket}`, { method: "GET" });
+
+  if (cache) {
+    const cached = await cache.match(cacheKey);
+    if (cached) {
+      return request.method === "HEAD" ? new Response(null, { status: cached.status, headers: cached.headers }) : cached;
+    }
+  }
+
+  const snapshot = await loadCachedSnapshot(url.origin, env, ctx);
+  if (!snapshot) {
+    return new Response("No pulse stored yet", {
+      status: 503,
+      headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" },
+    });
+  }
+
+  const model = findModelInSnapshot(snapshot, modelId);
+  if (!model) {
+    return new Response("Model data unavailable", {
+      status: 503,
+      headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" },
+    });
+  }
+
+  const votes = await readCrowdVotes1h(env);
+  const enrichedModel: ModelPulse = {
+    ...model,
+    crowdVotes1h: votes[model.id] ?? 0,
+  };
+
+  const html = renderModelPageHtml(enrichedModel, snapshot, url.origin, bucket);
+  const headers = {
+    "Content-Type": "text/html; charset=utf-8",
+    "Cache-Control": "public, max-age=120, stale-while-revalidate=300",
+  };
+  const response = new Response(html, { status: 200, headers });
+  if (cache && ctx && typeof ctx.waitUntil === "function") {
+    ctx.waitUntil(cache.put(cacheKey, response.clone()));
+  }
+  return request.method === "HEAD" ? new Response(null, { status: 200, headers }) : response;
+}
+
 function jsonResponse(data: unknown, status = 200, maxAgeSec = 300): Response {
   return new Response(JSON.stringify(data, null, 2), {
     status,
@@ -395,24 +573,8 @@ export default {
     }
 
     if (pathname === "/api/pulse") {
-      const cacheKey = new Request(`${url.origin}/api/pulse`, { method: "GET" });
-      const cache = (caches as unknown as { default: Cache }).default;
-
-      let baseSnapshot: any = null;
-      const cached = await cache.match(cacheKey);
-      if (cached) baseSnapshot = await cached.json().catch(() => null);
-      if (!baseSnapshot) {
-        // Serve the last stored snapshot at any age; each card shows how old its data is.
-        baseSnapshot = await readStoredSnapshot(env);
-        if (!baseSnapshot) return jsonResponse({ error: "No pulse stored yet" }, 503, 10);
-        // Only a miss fills the cache; re-putting on hits would keep a 60s entry alive forever.
-        ctx.waitUntil(
-          cache.put(
-            cacheKey,
-            new Response(JSON.stringify(baseSnapshot), { headers: { "Content-Type": "application/json", "Cache-Control": "max-age=60" } }),
-          ),
-        );
-      }
+      const baseSnapshot = await loadCachedSnapshot(url.origin, env, ctx);
+      if (!baseSnapshot) return jsonResponse({ error: "No pulse stored yet" }, 503, 10);
 
       // Attach live isolated crowd votes (never alters core status/score)
       const votes = await readCrowdVotes1h(env);
@@ -424,6 +586,43 @@ export default {
         })),
       };
       return jsonResponse(enriched, 200, 30);
+    }
+
+    if (request.method === "GET" || request.method === "HEAD") {
+      if (pathname.startsWith("/og/")) {
+        const match = OG_PNG_RE.exec(pathname);
+        if (!match) {
+          return new Response("Not found", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8" } });
+        }
+        return handleCardAsset("og", match[1], url, request.method, env, ctx);
+      }
+
+      if (pathname.startsWith("/card/")) {
+        const match = CARD_SVG_RE.exec(pathname);
+        if (!match) {
+          return new Response("Not found", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8" } });
+        }
+        return handleCardAsset("card", match[1], url, request.method, env, ctx);
+      }
+
+      if (pathname.startsWith("/badge/")) {
+        const match = BADGE_SVG_RE.exec(pathname);
+        if (!match) {
+          return new Response("Not found", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8" } });
+        }
+        return handleCardAsset("badge", match[1], url, request.method, env, ctx);
+      }
+
+      const modelMatch = MODEL_PAGE_RE.exec(pathname);
+      if (modelMatch) {
+        const resolved = resolveModelSlug(modelMatch[1]);
+        if (resolved) {
+          if (resolved.redirect) {
+            return Response.redirect(`${url.origin}/${resolved.id}${url.search}`, 301);
+          }
+          return handleModelPage(resolved.id, request, url, env, ctx);
+        }
+      }
     }
 
     const res = await env.ASSETS.fetch(request);

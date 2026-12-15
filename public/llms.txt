@@ -1,4 +1,4 @@
-# IsItLobotomized
+# Is It Lobotomized?
 
 > Live degradation and "nerf" monitor for Claude, ChatGPT/Codex, Gemini, and DeepSeek.
 
@@ -7,8 +7,19 @@
 - Compares current complaint rates against a 14-day rolling hourly baseline stored in Cloudflare D1, fused with official provider status pages and isolated crowd votes.
 - Outputs green (cooking/solid), yellow (hit or miss), or red (elevated nerf/outage reports) per model.
 
+## Per-model status pages
+- Claude: https://isitlobotomized.automadic.ai/claude
+- ChatGPT & Codex: https://isitlobotomized.automadic.ai/chatgpt
+- Gemini: https://isitlobotomized.automadic.ai/gemini
+- DeepSeek: https://isitlobotomized.automadic.ai/deepseek
+
+## Shareable receipt cards & badges
+- Live OG card PNGs (1200x630): https://isitlobotomized.automadic.ai/og/{model}.png (`claude`, `chatgpt`, `gemini`, `deepseek`)
+- Embeddable SVG status badges: https://isitlobotomized.automadic.ai/badge/{model}.svg (`claude`, `chatgpt`, `gemini`, `deepseek`)
+
 ## Key URLs
 - Homepage: https://isitlobotomized.automadic.ai/
 - Live JSON API: https://isitlobotomized.automadic.ai/api/pulse
 - Health check: https://isitlobotomized.automadic.ai/api/health
+- Companion Mac menu bar app: https://automadic.ai/usagebar/
 - Companion MCP/Agent Directory: https://agentrank-ai.com/

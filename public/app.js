@@ -25,6 +25,38 @@ function timeAgo(unixSec) {
   return `${days}d ago`;
 }
 
+function currentReceiptBucket(date = new Date()) {
+  const yyyy = date.getUTCFullYear();
+  const mm = String(date.getUTCMonth() + 1).padStart(2, "0");
+  const dd = String(date.getUTCDate()).padStart(2, "0");
+  const hh = String(date.getUTCHours()).padStart(2, "0");
+  const min = String(Math.floor(date.getUTCMinutes() / 15) * 15).padStart(2, "0");
+  return `${yyyy}${mm}${dd}-${hh}${min}`;
+}
+
+async function copyText(text) {
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {}
+  }
+  const area = document.createElement("textarea");
+  area.value = text;
+  area.setAttribute("readonly", "");
+  area.style.position = "fixed";
+  area.style.top = "-9999px";
+  area.style.left = "-9999px";
+  document.body.appendChild(area);
+  area.select();
+  let ok = false;
+  try {
+    ok = document.execCommand("copy");
+  } catch {}
+  document.body.removeChild(area);
+  return ok;
+}
+
 function escapeHtml(str) {
   return String(str)
     .replace(/&/g, "&amp;")
@@ -110,7 +142,7 @@ function renderCard(model) {
     <article class="card status-${escapeHtml(model.status)}">
       <div class="card-head">
         <div>
-          <h2 class="model-title">${escapeHtml(model.name)}</h2>
+          <h2 class="model-title"><a class="model-title-link" href="/${escapeHtml(model.id)}">${escapeHtml(model.name)}</a></h2>
           <p class="model-subtitle">${escapeHtml(model.subtitle)}</p>
         </div>
         <span class="verdict-pill ${escapeHtml(model.status)}">
@@ -128,6 +160,11 @@ function renderCard(model) {
           ${alreadyVoted ? "✓ Logged for this hour" : "Feels lobotomized for me too"}
         </button>
         <span class="vote-count">${voteCountLabel}</span>
+      </div>
+
+      <div class="card-share-row">
+        <button class="copy-receipt-btn" type="button" data-receipt-model="${escapeHtml(model.id)}">Copy receipt link</button>
+        <a class="model-detail-link" href="/${escapeHtml(model.id)}">Card &amp; badge ↗</a>
       </div>
 
       <div class="card-foot">
@@ -169,6 +206,25 @@ function render(snapshot) {
 }
 
 cardsEl.addEventListener("click", async (event) => {
+  const copyBtn = event.target.closest(".copy-receipt-btn");
+  if (copyBtn) {
+    const modelId = copyBtn.getAttribute("data-receipt-model");
+    if (!modelId) return;
+    const url = `${window.location.origin}/${encodeURIComponent(modelId)}?t=${currentReceiptBucket()}`;
+    const copied = await copyText(url);
+    if (copied) {
+      if (copyBtn._resetTimer) clearTimeout(copyBtn._resetTimer);
+      copyBtn.textContent = "Receipt copied ✓";
+      copyBtn.classList.add("copied");
+      copyBtn._resetTimer = setTimeout(() => {
+        copyBtn.textContent = "Copy receipt link";
+        copyBtn.classList.remove("copied");
+        copyBtn._resetTimer = null;
+      }, 2000);
+    }
+    return;
+  }
+
   const voteBtn = event.target.closest(".vote-btn");
   if (voteBtn && lastSnapshot) {
     const modelId = voteBtn.getAttribute("data-vote-model");

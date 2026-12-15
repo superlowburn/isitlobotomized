@@ -3,4 +3,16 @@
   <url>
     <loc>https://isitlobotomized.automadic.ai/</loc>
   </url>
+  <url>
+    <loc>https://isitlobotomized.automadic.ai/claude</loc>
+  </url>
+  <url>
+    <loc>https://isitlobotomized.automadic.ai/chatgpt</loc>
+  </url>
+  <url>
+    <loc>https://isitlobotomized.automadic.ai/gemini</loc>
+  </url>
+  <url>
+    <loc>https://isitlobotomized.automadic.ai/deepseek</loc>
+  </url>
 </urlset>
