@@ -45,7 +45,7 @@ function renderCard(model) {
   const receiptsCount = model.receipts.length;
 
   const themesHtml =
-    model.topThemes.length > 0 && model.status !== "green"
+    model.topThemes.length > 0 && ["yellow", "red"].includes(model.communityStatus ?? model.status)
       ? `<div class="themes">${model.topThemes
           .map((t) => `<span class="theme-tag">${escapeHtml(t)}</span>`)
           .join("")}</div>`
