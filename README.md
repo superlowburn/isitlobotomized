@@ -1,6 +1,6 @@
 <img src="assets/icon.svg" width="64" height="64" alt="">
 
-# IsItLobotomized
+# Is It Lobotomized?
 
 A dead-simple, zero-jargon **"is this AI model lobotomized right now?"** checker for normal people — live at [`isitlobotomized.automadic.ai`](https://isitlobotomized.automadic.ai).
 
