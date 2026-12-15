@@ -8,7 +8,7 @@ const SITE = process.env.LOBO_SITE || "https://isitlobotomized.automadic.ai";
 const KEY_FILE = process.env.LOBO_KEY_FILE || "/Users/vger/.automadic/secrets/isitlobotomized_stats_key";
 
 async function getJson<T>(path: string): Promise<T | null> {
-  const res = await fetch(`${SITE}${path}`, { headers: { Accept: "application/json" } }).catch(() => null);
+  const res = await fetch(`${SITE}${path}`, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(30_000) }).catch(() => null);
   return res?.ok ? ((await res.json()) as T) : null;
 }
 
@@ -21,6 +21,7 @@ const res = await fetch(`${SITE}/api/snapshot`, {
   method: "POST",
   headers: { "Content-Type": "application/json", "x-automadic-key": key },
   body: JSON.stringify(snapshot),
+  signal: AbortSignal.timeout(30_000),
 });
 const summary = snapshot.models.map((m) => `${m.id}=${m.status}/${m.counts.totalScanned}${m.stale ? "*" : ""}`).join(" ");
 console.log(`${new Date().toISOString()} push HTTP ${res.status} ${summary}`);
