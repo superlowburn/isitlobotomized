@@ -1,4 +1,4 @@
-import { CACHE_TTL_MS, MODELS, WINDOW_HOURS } from "./config.ts";
+import { CACHE_TTL_MS, MAX_FALLBACK_AGE_MS, MODELS, WINDOW_HOURS } from "./config.ts";
 import { fetchAllSubreddits, fetchCommentsForPost } from "./reddit.ts";
 import { buildPulseSnapshot, classifyPost, evaluateComments, scoreModel } from "./scorer.ts";
 import { fetchAllOfficialStatuses } from "./status_pages.ts";
@@ -16,7 +16,10 @@ export interface PulseOptions {
   baselines?: Partial<Record<ModelConfig["id"], BaselineInfo>>;
 }
 
-export async function computeFreshSnapshot(baselines?: Partial<Record<ModelConfig["id"], BaselineInfo>>): Promise<PulseSnapshot> {
+export async function computeFreshSnapshot(
+  baselines?: Partial<Record<ModelConfig["id"], BaselineInfo>>,
+  previous?: PulseSnapshot | null,
+): Promise<PulseSnapshot> {
   const allSubreddits = MODELS.flatMap((m) => m.subreddits);
   const [bySubreddit, officialStatuses] = await Promise.all([
     fetchAllSubreddits(allSubreddits, WINDOW_HOURS),
@@ -55,11 +58,20 @@ export async function computeFreshSnapshot(baselines?: Partial<Record<ModelConfi
 
   const modelPulses = MODELS.map((model) => {
     const posts = model.subreddits.flatMap((sub) => bySubreddit.get(sub)?.posts ?? []);
-    const stale = model.subreddits.every((sub) => bySubreddit.get(sub)?.stale ?? true);
-    return scoreModel(model, posts, stale, nowSec, {
+    const complete = model.subreddits.every((sub) => bySubreddit.get(sub)?.complete ?? false);
+    const fresh = scoreModel(model, posts, !complete, nowSec, {
       officialStatus: officialStatuses[model.id] ?? null,
       baseline: baselines?.[model.id] ?? null,
+      windowHours: WINDOW_HOURS,
     });
+    if (complete) return fresh;
+    // A failed fetch must not replace a good reading: reuse the last good one while it is recent.
+    const last = previous?.models.find((m) => m.id === model.id);
+    const lastAgeMs = last?.dataAsOf ? Date.now() - Date.parse(last.dataAsOf) : Infinity;
+    if (last && last.status !== "unknown" && lastAgeMs <= MAX_FALLBACK_AGE_MS) {
+      return { ...last, stale: true, officialStatus: fresh.officialStatus };
+    }
+    return fresh;
   });
 
   const snapshot = buildPulseSnapshot(modelPulses, WINDOW_HOURS, CACHE_TTL_MS, new Date());
@@ -75,7 +87,7 @@ export async function getPulseSnapshot(options?: PulseOptions): Promise<PulseSna
   if (options?.forceRefresh && now - lastForcedRefreshMs >= MIN_FORCE_REFRESH_INTERVAL_MS) {
     lastForcedRefreshMs = now;
     if (!inFlight) {
-      inFlight = computeFreshSnapshot(options.baselines).finally(() => {
+      inFlight = computeFreshSnapshot(options.baselines, cachedSnapshot).finally(() => {
         inFlight = null;
       });
     }
@@ -89,7 +101,7 @@ export async function getPulseSnapshot(options?: PulseOptions): Promise<PulseSna
   // If we have a stale snapshot, return it immediately and refresh in the background
   if (cachedSnapshot) {
     if (!inFlight) {
-      inFlight = computeFreshSnapshot(options?.baselines).finally(() => {
+      inFlight = computeFreshSnapshot(options?.baselines, cachedSnapshot).finally(() => {
         inFlight = null;
       });
     }

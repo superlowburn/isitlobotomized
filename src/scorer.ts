@@ -1,3 +1,4 @@
+import { MIN_POSTS_FOR_VERDICT, MODELS } from "./config.ts";
 import type {
   BaselineInfo,
   ClassifiedPost,
@@ -205,6 +206,22 @@ function matchRules(text: string, rules: TopicRule[]): { topics: string[]; weigh
   return { topics, weight };
 }
 
+function namePattern(keywords: string[]): RegExp {
+  return new RegExp(`\\b(?:${keywords.map((k) => k.replace(/\s+/g, "\\s+")).join("|")})\\b`, "i");
+}
+
+const NAME_PATTERNS = new Map(MODELS.map((m) => [m.id, namePattern(m.keywords)]));
+
+/** False when a post names another model family but never this one, e.g. a Claude complaint in r/ChatGPT. */
+export function isAboutModel(post: RedditPost, modelId: ModelConfig["id"]): boolean {
+  const text = `${post.title}\n${post.selftext}`;
+  if (NAME_PATTERNS.get(modelId)!.test(text)) return true;
+  for (const [id, re] of NAME_PATTERNS) {
+    if (id !== modelId && re.test(text)) return false;
+  }
+  return true;
+}
+
 export function classifyPost(post: RedditPost, nowSec = Math.floor(Date.now() / 1000)): ClassifiedPost {
   const titleText = post.title;
   const fullText = `${post.title}\n${post.selftext}`;
@@ -288,8 +305,8 @@ function buildPlainSummary(
   topThemes: string[],
   counts: ModelPulse["counts"],
 ): string {
-  if (counts.totalScanned === 0) {
-    return `Couldn't grab fresh Reddit posts for ${modelName} just now — check back in a few minutes.`;
+  if (status === "unknown") {
+    return `Not enough recent Reddit posts about ${modelName} to call it right now.`;
   }
 
   const totalComplaints = counts.nerfReports + counts.outageReports;
@@ -317,7 +334,7 @@ function buildPlainSummary(
 }
 
 function getVerdict(status: PulseStatus, counts: ModelPulse["counts"]): string {
-  if (counts.totalScanned === 0) return "No signal";
+  if (status === "unknown") return "Not enough data";
   if (status === "green") {
     return counts.praiseReports >= 2 ? "Cooking" : "Looking solid";
   }
@@ -330,12 +347,12 @@ export function scoreModel(
   posts: RedditPost[],
   stale: boolean,
   nowSec = Math.floor(Date.now() / 1000),
-  extras?: { officialStatus?: OfficialStatus | null; baseline?: BaselineInfo | null },
+  extras?: { officialStatus?: OfficialStatus | null; baseline?: BaselineInfo | null; windowHours?: number },
 ): ModelPulse {
-  // Deduplicate by post id
+  // Deduplicate by post id; drop posts that are about another model family
   const uniqueMap = new Map<string, RedditPost>();
   for (const p of posts) {
-    if (!uniqueMap.has(p.id)) uniqueMap.set(p.id, p);
+    if (!uniqueMap.has(p.id) && isAboutModel(p, model.id)) uniqueMap.set(p.id, p);
   }
   const uniquePosts = Array.from(uniqueMap.values());
 
@@ -403,35 +420,40 @@ export function scoreModel(
 
   const healthScore = Math.max(5, Math.min(100, Math.round(100 - netPressure * 165)));
 
+  // Whole-day count thresholds were tuned on 65-post samples (about 3h of a busy subreddit).
+  // Scale them with the sample so a full 24h of normal chatter does not read as a bad day.
+  const sampleScale = Math.max(1, totalScanned / 65);
+
   let status: PulseStatus = "green";
-  if (totalScanned === 0) {
-    status = "yellow";
+  if (totalScanned < MIN_POSTS_FOR_VERDICT) {
+    status = "unknown";
   } else if (
     (healthScore < 50 && totalComplaints >= 4) ||
-    (nerfReports >= 6 && recentComplaints6h >= 3) ||
+    (nerfReports >= 6 * sampleScale && recentComplaints6h >= 3) ||
     (recentComplaints3h >= 4 && nerfReports >= 4)
   ) {
     status = "red";
   } else if (
     (healthScore < 76 && totalComplaints >= 2) ||
-    (totalComplaints >= 4 && recentComplaints6h >= 2) ||
+    (totalComplaints >= 4 * sampleScale && recentComplaints6h >= 2) ||
     (recentComplaints3h >= 3)
   ) {
     status = "yellow";
   }
 
   // 14-day rolling baseline spike elevation (only when enough baseline history exists)
-  if (baselineRatio !== null && baselineRatio >= 2.2 && totalComplaints >= 3) {
+  if (status !== "unknown" && baselineRatio !== null && baselineRatio >= 2.2 && totalComplaints >= 3) {
     if (status === "green") status = "yellow";
     else if (status === "yellow" && baselineRatio >= 3.0 && totalComplaints >= 5) status = "red";
   }
 
   // Official status-page fusion (overrides/floors status when provider reports live incident)
+  const communityStatus = status;
   const officialStatus = extras?.officialStatus ?? null;
   if (officialStatus) {
     if (officialStatus.indicator === "major" || officialStatus.indicator === "critical") {
       status = "red";
-    } else if (officialStatus.indicator === "minor" && status === "green") {
+    } else if (officialStatus.indicator === "minor" && (status === "green" || status === "unknown")) {
       status = "yellow";
     }
   }
@@ -475,11 +497,15 @@ export function scoreModel(
         : {}),
     }));
 
-  const baseSummary = buildPlainSummary(model.name, status, topThemes, counts);
+  // Describe Reddit by its own color, so an official incident never invents user complaints
+  const baseSummary = buildPlainSummary(model.name, communityStatus, topThemes, counts);
   const summary =
     officialStatus && officialStatus.indicator !== "none"
       ? `Official status: ${officialStatus.description}. ${baseSummary}`
       : baseSummary;
+  const windowHours = extras?.windowHours ?? 24;
+  const oldest = uniquePosts.reduce((min, p) => Math.min(min, p.createdUtc), nowSec);
+  const coverageHours = Math.min(windowHours, Math.round(((nowSec - oldest) / 3600) * 10) / 10);
 
   return {
     id: model.id,
@@ -496,6 +522,8 @@ export function scoreModel(
     officialStatus,
     subreddits: model.subreddits,
     receipts,
+    coverageHours,
+    dataAsOf: new Date(nowSec * 1000).toISOString(),
     stale,
   };
 }
@@ -512,6 +540,8 @@ export function buildHeadline(models: ModelPulse[]): {
   bestPicks: string[];
   avoidList: string[];
 } {
+  const unknownNames = models.filter((m) => m.status === "unknown").map((m) => m.name);
+  const unknownNote = unknownNames.length > 0 ? ` Not enough data on ${joinNames(unknownNames)} right now.` : "";
   const greens = models.filter((m) => m.status === "green");
   const yellows = models.filter((m) => m.status === "yellow");
   const reds = models.filter((m) => m.status === "red");
@@ -519,9 +549,16 @@ export function buildHeadline(models: ModelPulse[]): {
   const bestPicks = greens.map((m) => m.name);
   const avoidList = reds.map((m) => m.name);
 
+  if (greens.length + yellows.length + reds.length === 0) {
+    return { headline: "Not enough fresh data right now. Check back shortly.", bestPicks, avoidList };
+  }
+
   if (reds.length === 0 && yellows.length === 0) {
     return {
-      headline: "Everyone looks solid right now — pick your favorite.",
+      headline:
+        unknownNames.length > 0
+          ? `${joinNames(bestPicks)} ${greens.length === 1 ? "looks" : "look"} solid right now.${unknownNote}`
+          : "Everyone looks solid right now — pick your favorite.",
       bestPicks,
       avoidList,
     };
@@ -576,6 +613,6 @@ export function buildPulseSnapshot(
     bestPicks,
     avoidList,
     models,
-    sourceNote: "Live pulse from Reddit communities (last 24 hours). Updated every 5 minutes.",
+    sourceNote: "Live pulse from Reddit communities (last 24 hours). Updated every 15 minutes.",
   };
 }
