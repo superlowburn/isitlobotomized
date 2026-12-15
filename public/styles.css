@@ -376,6 +376,10 @@ a {
   border-left-color: var(--warn);
 }
 
+.card.status-unknown {
+  border-left-color: var(--ink-soft);
+}
+
 .card.status-red {
   border-left-color: var(--bad);
 }
@@ -429,6 +433,11 @@ a {
   color: var(--ok-ink);
 }
 
+.verdict-pill.unknown {
+  background: var(--btn-surface);
+  color: var(--ink-muted);
+}
+
 .verdict-pill.yellow {
   background: var(--warn-tint);
   color: var(--warn-ink);
@@ -450,6 +459,10 @@ a {
 .dot-green {
   background: var(--ok);
   box-shadow: 0 0 0 3px var(--ok-ring);
+}
+
+.dot-unknown {
+  background: var(--ink-soft);
 }
 
 .dot-yellow {

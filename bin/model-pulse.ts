@@ -19,6 +19,7 @@ const DOT: Record<PulseStatus, string> = {
   green: "🟢",
   yellow: "🟡",
   red: "🔴",
+  unknown: "⚪",
 };
 
 const SHORT_CODE: Record<ModelPulse["id"], string> = {
@@ -81,7 +82,7 @@ function renderTerminal(snapshot: PulseSnapshot): void {
   console.log();
 
   for (const m of snapshot.models) {
-    const color = m.status === "green" ? ANSI.green : m.status === "yellow" ? ANSI.yellow : ANSI.red;
+    const color = m.status === "green" ? ANSI.green : m.status === "yellow" ? ANSI.yellow : m.status === "red" ? ANSI.red : ANSI.dim;
     const namePad = m.name.padEnd(16);
     console.log(`  ${DOT[m.status]} ${ANSI.bold}${namePad}${ANSI.reset} ${color}${m.verdict.padEnd(14)}${ANSI.reset} ${ANSI.dim}${m.summary}${ANSI.reset}`);
     if (showReceipts && m.receipts.length > 0) {

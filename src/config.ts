@@ -4,9 +4,15 @@ const env = typeof process !== "undefined" && process.env ? process.env : {};
 
 export const SITE_DOMAIN = env.SITE_DOMAIN || "isitlobotomized.automadic.ai";
 export const PORT = Number(env.PORT || 3456);
-export const CACHE_TTL_MS = Number(env.CACHE_TTL_MS || 30 * 60 * 1000); // 30 minutes
+export const CACHE_TTL_MS = Number(env.CACHE_TTL_MS || 15 * 60 * 1000); // matches the 15-minute cron
 export const WINDOW_HOURS = 24;
-export const POSTS_PER_SUBREDDIT = 65;
+export const PAGE_SIZE = 100; // Arctic Shift maximum
+export const MAX_PAGES_PER_SUBREDDIT = 10;
+export const PAUSE_BETWEEN_REQUESTS_MS = 800;
+/** Below this many posts a model gets the grey "not enough data" state */
+export const MIN_POSTS_FOR_VERDICT = 10;
+/** A model whose fetch failed reuses its last good result up to this age */
+export const MAX_FALLBACK_AGE_MS = 6 * 3600 * 1000;
 
 export const MODELS: ModelConfig[] = [
   {
@@ -15,7 +21,7 @@ export const MODELS: ModelConfig[] = [
     subtitle: "Claude.ai & Claude Code",
     subreddits: ["ClaudeAI"],
     accentColor: "#d97757",
-    keywords: ["claude", "sonnet", "opus", "haiku", "claude code", "anthropic"],
+    keywords: ["claude", "anthropic", "sonnet", "opus", "haiku"],
   },
   {
     id: "chatgpt",
@@ -23,7 +29,7 @@ export const MODELS: ModelConfig[] = [
     subtitle: "ChatGPT, GPT & Codex",
     subreddits: ["ChatGPT", "OpenAI", "codex"],
     accentColor: "#10a37f",
-    keywords: ["chatgpt", "gpt", "codex", "openai", "o1", "o3", "o4"],
+    keywords: ["chatgpt", "gpt", "codex", "openai"],
   },
   {
     id: "gemini",
@@ -31,7 +37,7 @@ export const MODELS: ModelConfig[] = [
     subtitle: "Gemini App & API",
     subreddits: ["GeminiAI", "GoogleGeminiAI"],
     accentColor: "#4285f4",
-    keywords: ["gemini", "google ai", "ai studio", "flash", "pro"],
+    keywords: ["gemini", "bard", "ai studio"],
   },
   {
     id: "deepseek",
@@ -39,6 +45,6 @@ export const MODELS: ModelConfig[] = [
     subtitle: "DeepSeek Chat & R/V Models",
     subreddits: ["DeepSeek"],
     accentColor: "#5b6cf9",
-    keywords: ["deepseek", "r1", "r2", "v3", "v4"],
+    keywords: ["deepseek"],
   },
 ];

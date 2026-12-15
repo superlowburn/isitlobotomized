@@ -15,6 +15,7 @@
       "database_id": "9c3b8c1a-ad39-469f-b5fe-bbcc0f3cb00a"
     }
   ],
+  "triggers": { "crons": ["*/15 * * * *"] },
   "routes": [
     { "pattern": "isitlobotomized.automadic.ai", "custom_domain": true },
     { "pattern": "modelpulse.automadic.ai", "custom_domain": true }

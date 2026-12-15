@@ -1,4 +1,5 @@
-export type PulseStatus = "green" | "yellow" | "red";
+/** "unknown" = too few posts to call it, unless an official incident decides the color */
+export type PulseStatus = "green" | "yellow" | "red" | "unknown";
 
 export type PostCategory = "nerf" | "outage" | "praise" | "neutral";
 
@@ -8,7 +9,7 @@ export interface ModelConfig {
   subtitle: string;
   subreddits: string[];
   accentColor: string;
-  /** Optional keywords that help confirm a post is about this model family */
+  /** Names that identify the model family; posts naming only another family are dropped */
   keywords: string[];
 }
 
@@ -87,6 +88,10 @@ export interface ModelPulse {
   crowdVotes1h?: number;
   subreddits: string[];
   receipts: ReceiptPost[];
+  /** Hours back from dataAsOf that the scanned posts cover (24 when the whole window loaded) */
+  coverageHours: number;
+  /** When this model's posts were fetched; older than generatedAt when a failed fetch reused the last good result */
+  dataAsOf: string;
   stale: boolean;
 }
 

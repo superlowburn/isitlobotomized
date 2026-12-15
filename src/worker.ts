@@ -1,5 +1,6 @@
-import { CACHE_TTL_MS, SITE_DOMAIN } from "./config.ts";
+import { SITE_DOMAIN } from "./config.ts";
 import { computeFreshSnapshot } from "./pulse.ts";
+import type { PulseSnapshot } from "./types.ts";
 
 interface D1DatabaseLike {
   prepare(sql: string): {
@@ -48,7 +49,7 @@ function recordBaselineSnapshot(snapshot: any, env: WorkerEnv, ctx: { waitUntil(
   if (!env?.DB || !Array.isArray(snapshot?.models)) return;
   const bucket = currentHourBucket();
   const writes = snapshot.models
-    .filter((m: any) => VALID_MODELS.has(m.id) && (m.counts?.totalScanned || 0) > 0)
+    .filter((m: any) => VALID_MODELS.has(m.id) && !m.stale && m.status !== "unknown")
     .map((m: any) =>
       Promise.resolve(
         env.DB!.prepare(
@@ -68,6 +69,35 @@ function recordBaselineSnapshot(snapshot: any, env: WorkerEnv, ctx: { waitUntil(
     ctx.waitUntil(Promise.all(writes));
   }
 }
+
+// One row holds the last snapshot the cron built; visitors read it instead of fetching Reddit.
+async function readStoredSnapshot(env: WorkerEnv): Promise<PulseSnapshot | null> {
+  if (!env?.DB) return null;
+  try {
+    const { results } = await env.DB.prepare("SELECT json FROM lobo_snapshot WHERE id = 1").all();
+    return results?.[0]?.json ? (JSON.parse(results[0].json) as PulseSnapshot) : null;
+  } catch {
+    return null; // table not created yet: the first refresh creates it
+  }
+}
+
+async function refreshSnapshot(env: WorkerEnv, ctx: { waitUntil(p: Promise<unknown>): void }): Promise<PulseSnapshot> {
+  const [baselines, previous] = await Promise.all([readBaselines(env), readStoredSnapshot(env)]);
+  const snapshot = await computeFreshSnapshot(baselines, previous);
+  if (env?.DB) {
+    await env.DB.prepare(
+      "CREATE TABLE IF NOT EXISTS lobo_snapshot (id INTEGER PRIMARY KEY CHECK (id = 1), json TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')))",
+    ).all();
+    await env.DB.prepare("INSERT OR REPLACE INTO lobo_snapshot (id, json, created_at) VALUES (1, ?, datetime('now'))")
+      .bind(JSON.stringify(snapshot))
+      .run();
+  }
+  recordBaselineSnapshot(snapshot, env, ctx);
+  return snapshot;
+}
+
+/** Past this age the cron has stopped; a visitor request rebuilds the snapshot itself. */
+const STORED_SNAPSHOT_MAX_AGE_MS = 2 * 3600 * 1000;
 
 async function readCrowdVotes1h(env: WorkerEnv): Promise<Record<string, number>> {
   const out: Record<string, number> = { claude: 0, chatgpt: 0, gemini: 0, deepseek: 0 };
@@ -316,6 +346,10 @@ function jsonResponse(data: unknown, status = 200, maxAgeSec = 300): Response {
 }
 
 export default {
+  async scheduled(_event: unknown, env: WorkerEnv, ctx: { waitUntil(p: Promise<unknown>): void }): Promise<void> {
+    ctx.waitUntil(refreshSnapshot(env, ctx));
+  },
+
   async fetch(request: Request, env: WorkerEnv, ctx: { waitUntil(p: Promise<unknown>): void }): Promise<Response> {
     const url = new URL(request.url);
     const { pathname } = url;
@@ -360,18 +394,15 @@ export default {
       let baseSnapshot: any = null;
       if (!forceRefresh) {
         const cached = await cache.match(cacheKey);
-        if (cached) {
-          baseSnapshot = await cached.json().catch(() => null);
-        }
+        if (cached) baseSnapshot = await cached.json().catch(() => null);
       }
-
       if (!baseSnapshot) {
+        const stored = forceRefresh ? null : await readStoredSnapshot(env);
         try {
-          const baselines = await readBaselines(env);
-          baseSnapshot = await computeFreshSnapshot(baselines);
-          recordBaselineSnapshot(baseSnapshot, env, ctx);
-          const ttlSec = Math.max(60, Math.floor(CACHE_TTL_MS / 1000));
-          ctx.waitUntil(cache.put(cacheKey, jsonResponse(baseSnapshot, 200, ttlSec)));
+          baseSnapshot =
+            stored && Date.now() - Date.parse(stored.generatedAt) < STORED_SNAPSHOT_MAX_AGE_MS
+              ? stored
+              : await refreshSnapshot(env, ctx);
         } catch (err) {
           return jsonResponse(
             { error: "Could not load live pulse right now", detail: err instanceof Error ? err.message : String(err) },
@@ -379,6 +410,13 @@ export default {
             10,
           );
         }
+        // Only a miss fills the cache; re-putting on hits would keep a 60s entry alive forever.
+        ctx.waitUntil(
+          cache.put(
+            cacheKey,
+            new Response(JSON.stringify(baseSnapshot), { headers: { "Content-Type": "application/json", "Cache-Control": "max-age=60" } }),
+          ),
+        );
       }
 
       // Attach live isolated crowd votes (never alters core status/score)
