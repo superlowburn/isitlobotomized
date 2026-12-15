@@ -1,6 +1,6 @@
 import { CACHE_TTL_MS, MAX_FALLBACK_AGE_MS, MODELS, WINDOW_HOURS } from "./config.ts";
 import { fetchAllSubreddits, fetchCommentsForPost } from "./reddit.ts";
-import { buildPulseSnapshot, classifyPost, evaluateComments, scoreModel } from "./scorer.ts";
+import { buildPulseSnapshot, classifyPost, evaluateComments, presentModel, scoreModel } from "./scorer.ts";
 import { fetchAllOfficialStatuses } from "./status_pages.ts";
 import type { BaselineInfo, ModelConfig, PulseSnapshot, RedditPost } from "./types.ts";
 
@@ -68,8 +68,14 @@ export async function computeFreshSnapshot(
     // A failed fetch must not replace a good reading: reuse the last good one while it is recent.
     const last = previous?.models.find((m) => m.id === model.id);
     const lastAgeMs = last?.dataAsOf ? Date.now() - Date.parse(last.dataAsOf) : Infinity;
-    if (last && last.status !== "unknown" && lastAgeMs <= MAX_FALLBACK_AGE_MS) {
-      return { ...last, stale: true, officialStatus: fresh.officialStatus };
+    if (last?.communityStatus && last.communityStatus !== "unknown" && lastAgeMs <= MAX_FALLBACK_AGE_MS) {
+      const official = fresh.officialStatus ?? null;
+      return {
+        ...last,
+        ...presentModel(last.name, last.communityStatus, last.topThemes, last.counts, official),
+        officialStatus: official,
+        stale: true,
+      };
     }
     return fresh;
   });

@@ -36,9 +36,14 @@ Once `isitlobotomized.automadic.ai` is deployed, set `MODEL_PULSE_URL=https://is
 
 ## API
 
-- `GET /api/pulse` — Live cached JSON snapshot (5-minute cache, stale-while-revalidate)
-- `GET /api/pulse?refresh=1` — Force a fresh Reddit check (30s cooldown)
+- `GET /api/pulse` — Last stored snapshot (60-second edge cache). Each model has `coverageHours`, `dataAsOf` and `stale`.
+- `GET /api/baselines` — 14-day average complaint rate per model
+- `POST /api/snapshot` — Store a snapshot (needs the `x-automadic-key` header)
 - `GET /api/health` — Health check
+
+## How the data gets in
+
+Arctic Shift returns HTTP 429 to Cloudflare's shared outbound IPs, so the Worker never fetches Reddit itself. `bin/push-snapshot.ts` runs on VGER every 15 minutes through launchd (`ops/com.automadic.isitlobotomized-push.plist`). It pages through the last 24 hours, scores each model and POSTs the result to `/api/snapshot`. A model whose fetch fails keeps its last good reading for up to 6 hours; after that it shows grey "Not enough data". Log: `/Users/vger/Library/Logs/isitlobotomized-push.log`.
 
 ## Deploy
 
