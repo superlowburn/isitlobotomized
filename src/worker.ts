@@ -6,8 +6,8 @@ import {
   resolveModelSlug,
   sanitizeReceiptBucket,
 } from "./cards.ts";
-import { SITE_DOMAIN } from "./config.ts";
-import type { ModelPulse, PulseSnapshot } from "./types.ts";
+import { MIN_POSTS_FOR_VERDICT, SITE_DOMAIN } from "./config.ts";
+import type { BaselineInfo, ModelPulse, PulseSnapshot } from "./types.ts";
 
 interface D1DatabaseLike {
   prepare(sql: string): {
@@ -52,11 +52,77 @@ async function readBaselines(env: WorkerEnv): Promise<Partial<Record<"claude" | 
   return out;
 }
 
-function recordBaselineSnapshot(snapshot: any, env: WorkerEnv, ctx: { waitUntil(p: Promise<unknown>): void }): void {
+const HN_BASELINE_TABLE =
+  "CREATE TABLE IF NOT EXISTS lobo_hn_baseline (model_id TEXT NOT NULL, hour_bucket TEXT NOT NULL, complaint_rate REAL NOT NULL, complaints INTEGER NOT NULL, total_posts INTEGER NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (model_id, hour_bucket))";
+
+async function readHackerNewsBaselines(env: WorkerEnv): Promise<Partial<Record<"claude" | "chatgpt" | "gemini" | "deepseek", BaselineInfo>>> {
+  const out: any = {};
+  if (!env.DB) throw new Error("Database unavailable");
+  await env.DB.prepare(HN_BASELINE_TABLE).all();
+  const now = Date.now();
+  // Compare only with HN windows that ended before the current 24-hour window began.
+  const { results } = await env.DB.prepare(
+    "SELECT model_id, complaint_rate, complaints, created_at FROM lobo_hn_baseline WHERE created_at >= ? AND created_at <= ? ORDER BY created_at DESC",
+  ).bind(new Date(now - 14 * 86400000).toISOString(), new Date(now - 86400000).toISOString()).all();
+  const selected = new Map<string, any[]>();
+  for (const r of results || []) {
+    if (!VALID_MODELS.has(r.model_id)) continue;
+    const rows = selected.get(r.model_id) ?? [];
+    const last = rows[rows.length - 1];
+    // Hourly records describe overlapping windows. Use one non-overlapping 24h window at a time.
+    if (!last || Date.parse(last.created_at) - Date.parse(r.created_at) >= 24 * 3600000 - 60000) rows.push(r);
+    selected.set(r.model_id, rows);
+  }
+  for (const [id, rows] of selected) {
+    out[id] = {
+      avgComplaintRate: rows.reduce((sum, r) => sum + Number(r.complaint_rate), 0) / rows.length,
+      avgComplaints: rows.reduce((sum, r) => sum + Number(r.complaints), 0) / rows.length,
+      samples: rows.length,
+      days: new Set(rows.map((r) => String(r.created_at).slice(0, 10))).size,
+    };
+  }
+  return out;
+}
+
+async function recordBaselineSnapshot(snapshot: any, env: WorkerEnv, ctx: { waitUntil(p: Promise<unknown>): void }): Promise<void> {
   if (!env?.DB || !Array.isArray(snapshot?.models)) return;
+  const db = env.DB;
   const bucket = currentHourBucket();
+  if (Array.isArray(snapshot.hnHistory) && snapshot.hnHistory.length) {
+    await db.prepare(HN_BASELINE_TABLE).all();
+    const now = Date.now();
+    const valid = snapshot.hnHistory.slice(0, 28).filter((h: any) => {
+      const t = Date.parse(h?.dataAsOf);
+      return VALID_MODELS.has(h?.model) && Number.isFinite(t) &&
+        t >= now - 14 * 86400000 && t <= now - 86400000 + 60000 &&
+        Number.isFinite(h.complaintRate) && h.complaintRate >= 0 && h.complaintRate <= 1 &&
+        Number.isInteger(h.complaints) && h.complaints >= 0 &&
+        Number.isInteger(h.totalPosts) && h.totalPosts >= MIN_POSTS_FOR_VERDICT;
+    });
+    await Promise.all(valid.map((h: any) =>
+      db.prepare(
+        "INSERT OR IGNORE INTO lobo_hn_baseline (model_id, hour_bucket, complaint_rate, complaints, total_posts, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+      ).bind(h.model, new Date(h.dataAsOf).toISOString().slice(0, 13), h.complaintRate, h.complaints, h.totalPosts, new Date(h.dataAsOf).toISOString()).run(),
+    ));
+  }
+  // Hacker News has its own history; never mix it into the existing Reddit baseline.
+  const hnModels = snapshot.models.filter((m: any) =>
+    VALID_MODELS.has(m.id) && m.source === "hackernews" && !m.stale &&
+    m.communityStatus !== "unknown" && m.counts?.totalScanned >= MIN_POSTS_FOR_VERDICT);
+  if (hnModels.length) {
+    await db.prepare(HN_BASELINE_TABLE).all();
+    await Promise.all(hnModels.map((m: any) =>
+      db.prepare(
+        "INSERT OR REPLACE INTO lobo_hn_baseline (model_id, hour_bucket, complaint_rate, complaints, total_posts, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+      ).bind(
+        m.id, bucket, Number(m.complaintRate) || 0,
+        (m.counts?.nerfReports || 0) + (m.counts?.outageReports || 0),
+        m.counts.totalScanned, new Date(m.dataAsOf).toISOString(),
+      ).run(),
+    ));
+  }
   const writes = snapshot.models
-    .filter((m: any) => VALID_MODELS.has(m.id) && !m.stale && m.status !== "unknown")
+    .filter((m: any) => VALID_MODELS.has(m.id) && (m.source === undefined || m.source === "reddit") && !m.stale && m.status !== "unknown")
     .map((m: any) =>
       Promise.resolve(
         env.DB!.prepare(
@@ -107,13 +173,16 @@ async function handleSnapshotPush(request: Request, env: WorkerEnv, ctx: { waitU
   if (!snapshot?.generatedAt || ids.length !== VALID_MODELS.size || !ids.every((id) => VALID_MODELS.has(id))) {
     return Response.json({ error: "Malformed snapshot" }, { status: 400 });
   }
+  if (snapshot.models.some((m) => m.source !== undefined && m.source !== "reddit" && m.source !== "hackernews")) {
+    return Response.json({ error: "Malformed snapshot source" }, { status: 400 });
+  }
   await env.DB.prepare(
     "CREATE TABLE IF NOT EXISTS lobo_snapshot (id INTEGER PRIMARY KEY CHECK (id = 1), json TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')))",
   ).all();
   await env.DB.prepare("INSERT OR REPLACE INTO lobo_snapshot (id, json, created_at) VALUES (1, ?, datetime('now'))")
-    .bind(JSON.stringify(snapshot))
+    .bind(JSON.stringify({ ...snapshot, hnHistory: undefined }))
     .run();
-  recordBaselineSnapshot(snapshot, env, ctx);
+  await recordBaselineSnapshot(snapshot, env, ctx);
   return Response.json({ ok: true, generatedAt: snapshot.generatedAt }, { headers: { "Cache-Control": "no-store" } });
 }
 
@@ -561,6 +630,9 @@ export default {
     }
 
     if (request.method === "GET" && pathname === "/api/baselines") {
+      if (url.searchParams.get("source") === "hackernews") {
+        return jsonResponse(await readHackerNewsBaselines(env), 200, 0);
+      }
       return jsonResponse(await readBaselines(env), 200, 300);
     }
 

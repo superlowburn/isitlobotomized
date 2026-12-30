@@ -188,7 +188,7 @@ function categoryLabel(cat: ReceiptPost["category"]): string {
 
 function formatBaselineMetric(baselineRatio: number | null | undefined): string {
   if (typeof baselineRatio === "number" && Number.isFinite(baselineRatio)) {
-    return `${baselineRatio.toFixed(1)}x 14d baseline`;
+    return baselineRatio.toFixed(1) + "x 14d baseline";
   }
   return "14d baseline building";
 }
@@ -250,7 +250,7 @@ export function renderCardSvg(model: ModelPulse, snapshot: PulseSnapshot): strin
     .join("\n    ");
 
   const updatedUtc = formatUtcTimestamp(snapshot?.generatedAt || model.dataAsOf);
-  const footerLine1 = `Updated ${updatedUtc} · 24h Reddit chatter vs 14d baseline · Not a benchmark`;
+  const footerLine1 = `Updated ${updatedUtc} · 24h ${model.source === "hackernews" ? "Hacker News" : "Reddit"} chatter vs 14d baseline · Not a benchmark`;
   const footerLine2 = "isitlobotomized.automadic.ai · Reasonably... cool.";
 
   const officialValueSvg =
@@ -439,7 +439,7 @@ export function renderModelPageHtml(
 
   const pageTitle = `Is ${model.name} Lobotomized Today? · Live Status`;
   const ogTitle = `Is ${model.name} Lobotomized Today? · ${model.verdict}`;
-  const metaDescription = `${model.name} live status: ${model.verdict}. ${totalComplaints} complaints across n=${totalScanned} Reddit posts in the last 24h. Updated ${updatedUtc}.`;
+  const metaDescription = `${model.name} live status: ${model.verdict}. ${totalComplaints} complaints across n=${totalScanned} ${model.source === "hackernews" ? "Hacker News" : "Reddit"} posts in the last 24h. Updated ${updatedUtc}.`;
 
   const jsonLd = {
     "@context": "https://schema.org",
@@ -498,7 +498,7 @@ export function renderModelPageHtml(
               <a class="receipt-link" href="${escapeXml(safeHref(r.url))}" target="_blank" rel="noopener noreferrer">${escapeXml(r.title)}</a>
               <div class="receipt-meta">
                 <span class="badge badge-${escapeXml(r.category)}">${categoryLabel(r.category)}</span>
-                <span>r/${escapeXml(r.subreddit)}</span>
+                <span>${escapeXml(r.subreddit === "Hacker News" ? r.subreddit : "r/" + r.subreddit)}</span>
                 <span>${escapeXml(formatRelativeAge(r.createdUtc, snapshot?.generatedAt))}</span>
               </div>
             </li>`,
@@ -632,8 +632,9 @@ export function renderModelPageHtml(
           <span><i class="dot dot-red"></i> Lobotomized / nerfed</span>
         </div>
         <p class="footnote">
-          Reads live chatter from r/ClaudeAI, r/ChatGPT, r/OpenAI, r/codex, r/GeminiAI, r/GoogleGeminiAI, and r/DeepSeek,
-          fused with official status pages and a 14-day rolling baseline.
+          Source for this reading: ${model.source === 'hackernews' ? 'Hacker News' : 'Reddit'} .
+          ${escapeXml(model.baselineNote ?? '')}
+          Combined with official status pages.
           <a href="/api/pulse">JSON API</a>
           <span class="sep" aria-hidden="true">/</span>
           <a href="https://automadic.ai/usagebar/?ref=isitlobotomized-${escapeXml(model.id)}" target="_blank" rel="noopener noreferrer">UsageBar for Mac</a>

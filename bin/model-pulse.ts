@@ -65,7 +65,7 @@ function renderSwiftBar(snapshot: PulseSnapshot): void {
       console.log("-----");
       for (const r of m.receipts.slice(0, 3)) {
         const cleanTitle = r.title.replace(/\|/g, "-").slice(0, 72);
-        console.log(`--[r/${r.subreddit}] ${cleanTitle} | href=${r.url}`);
+        console.log(`--[${r.subreddit === "Hacker News" ? r.subreddit : "r/" + r.subreddit}] ${cleanTitle} | href=${r.url}`);
       }
     }
   }
@@ -77,7 +77,7 @@ function renderSwiftBar(snapshot: PulseSnapshot): void {
 
 function renderTerminal(snapshot: PulseSnapshot): void {
   console.log();
-  console.log(`${ANSI.bold}Model Pulse${ANSI.reset} ${ANSI.dim}· Live Reddit vibe check (24h)${ANSI.reset}`);
+  console.log(`${ANSI.bold}Model Pulse${ANSI.reset} ${ANSI.dim}· Live community vibe check (24h)${ANSI.reset}`);
   console.log(`${snapshot.headline}`);
   console.log();
 
@@ -87,7 +87,7 @@ function renderTerminal(snapshot: PulseSnapshot): void {
     console.log(`  ${DOT[m.status]} ${ANSI.bold}${namePad}${ANSI.reset} ${color}${m.verdict.padEnd(14)}${ANSI.reset} ${ANSI.dim}${m.summary}${ANSI.reset}`);
     if (showReceipts && m.receipts.length > 0) {
       for (const r of m.receipts.slice(0, 3)) {
-        console.log(`     ${ANSI.dim}↳ [r/${r.subreddit}] ${r.title.slice(0, 78)}${ANSI.reset}`);
+        console.log(`     ${ANSI.dim}↳ [${r.subreddit === "Hacker News" ? r.subreddit : "r/" + r.subreddit}] ${r.title.slice(0, 78)}${ANSI.reset}`);
         console.log(`       ${ANSI.dim}${r.url}${ANSI.reset}`);
       }
     }

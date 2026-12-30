@@ -3,8 +3,8 @@
 > Live degradation and "nerf" monitor for Claude, ChatGPT/Codex, Gemini, and DeepSeek.
 
 ## What it does
-- Tracks live community complaint rates across r/ClaudeAI, r/ChatGPT, r/OpenAI, r/codex, r/GeminiAI, r/GoogleGeminiAI, and r/DeepSeek.
-- Compares current complaint rates against a 14-day rolling hourly baseline stored in Cloudflare D1, fused with official provider status pages and isolated crowd votes.
+- Tracks live community complaint rates across r/ClaudeAI, r/ChatGPT, r/OpenAI, r/codex, r/GeminiAI, r/GoogleGeminiAI, and r/DeepSeek. Falls back to the public Hacker News Algolia API per model when Reddit data is unavailable or insufficient. Each model in /api/pulse identifies its source.
+- Compares current complaint rates against a separate 14-day rolling baseline for the same source stored in Cloudflare D1, fused with official provider status pages and isolated crowd votes.
 - Outputs green (cooking/solid), yellow (hit or miss), or red (elevated nerf/outage reports) per model.
 
 ## Per-model status pages

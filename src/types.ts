@@ -59,9 +59,13 @@ export interface OfficialStatus {
   url: string;
 }
 
+export type DataSource = "reddit" | "hackernews";
+
 export interface BaselineInfo {
   avgComplaintRate: number;
   samples: number;
+  days?: number;
+  avgComplaints?: number;
 }
 
 export interface ModelPulse {
@@ -86,6 +90,9 @@ export interface ModelPulse {
   healthScore: number;
   complaintRate?: number;
   baselineRatio?: number | null;
+  source?: DataSource;
+  baselineNote?: string;
+  complaintVolumeRatio?: number | null;
   officialStatus?: OfficialStatus | null;
   crowdVotes1h?: number;
   subreddits: string[];
@@ -106,4 +113,13 @@ export interface PulseSnapshot {
   avoidList: string[];
   models: ModelPulse[];
   sourceNote: string;
+  hnHistory?: HnHistorySample[];
+}
+
+export interface HnHistorySample {
+  model: ModelConfig["id"];
+  dataAsOf: string;
+  complaintRate: number;
+  complaints: number;
+  totalPosts: number;
 }

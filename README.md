@@ -4,7 +4,7 @@
 
 A dead-simple, zero-jargon **"is this AI model lobotomized right now?"** checker for normal people — live at [`isitlobotomized.automadic.ai`](https://isitlobotomized.automadic.ai).
 
-No benchmarks, no charts, no jargon. Just a clear **green / yellow / red** read on **Claude**, **ChatGPT & Codex**, **Gemini**, and **DeepSeek** based on live Reddit chatter from the last 24 hours.
+No benchmarks, no charts, no jargon. Just a clear **green / yellow / red** read on **Claude**, **ChatGPT & Codex**, **Gemini**, and **DeepSeek** based on live Reddit chatter from the last 24 hours, with Hacker News as a fallback.
 
 ## Quick start
 
@@ -43,7 +43,7 @@ Once `isitlobotomized.automadic.ai` is deployed, set `MODEL_PULSE_URL=https://is
 
 ## How the data gets in
 
-Arctic Shift returns HTTP 429 to Cloudflare's shared outbound IPs, so the Worker never fetches Reddit itself. `bin/push-snapshot.ts` runs on VGER every 15 minutes through launchd (`ops/com.automadic.isitlobotomized-push.plist`). It pages through the last 24 hours, scores each model and POSTs the result to `/api/snapshot`. A model whose fetch fails keeps its last good reading for up to 6 hours; after that it shows grey "Not enough data". Each run first checks Arctic Shift once. If it is unavailable or its latest r/ClaudeAI post is more than six hours old, the run skips collection and leaves the stored snapshot unchanged. Log: `/Users/vger/Library/Logs/isitlobotomized-push.log`.
+Arctic Shift returns HTTP 429 to Cloudflare's shared outbound IPs, so the Worker never fetches Reddit itself. `bin/push-snapshot.ts` runs on VGER every 15 minutes through launchd (`ops/com.automadic.isitlobotomized-push.plist`). It pages through the last 24 hours, scores each model and POSTs the result to `/api/snapshot`. A model whose fetch fails keeps its last good reading for up to 6 hours; after that it shows grey "Not enough data". Arctic Shift remains the primary source. If it is unavailable, stale, or lacks enough posts for a model, that model falls back to the free Hacker News Algolia API. Hacker News uses a separate baseline, initially filled from seven previous daily windows of Hacker News data. If both sources fail, a previous reading is kept for at most six hours. Log: `/Users/vger/Library/Logs/isitlobotomized-push.log`.
 
 ## Deploy
 

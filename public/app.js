@@ -72,6 +72,18 @@ function categoryLabel(cat) {
   return "good vibes";
 }
 
+function renderSource(model) {
+  if (!model.source) return "";
+  const complaints = (model.counts?.nerfReports ?? 0) + (model.counts?.outageReports ?? 0);
+  const source = model.source === "hackernews" ? "Hacker News" : "Reddit";
+  const volume = typeof model.complaintVolumeRatio === "number"
+    ? " Complaint count: " + model.complaintVolumeRatio.toFixed(1) + "× that source's average 24h count."
+    : "";
+  return '<p class="card-source" style="font-size:0.8rem;opacity:0.8;margin:0 0 0.75rem">Source: ' + source +
+    '. ' + complaints + (complaints === 1 ? ' complaint. ' : ' complaints. ') +
+    escapeHtml((model.baselineNote ?? "") + volume) + '</p>';
+}
+
 function renderCard(model) {
   const isOpen = expandedModels.has(model.id);
   const receiptsCount = model.receipts.length;
@@ -95,7 +107,7 @@ function renderCard(model) {
               </a>
               <div class="receipt-meta">
                 <span class="badge badge-${escapeHtml(r.category)}">${categoryLabel(r.category)}</span>
-                <span>r/${escapeHtml(r.subreddit)}</span>
+                <span>${escapeHtml(r.subreddit === "Hacker News" ? r.subreddit : "r/" + r.subreddit)}</span>
                 <span>${timeAgo(r.createdUtc)}</span>
               </div>
             </li>
@@ -153,6 +165,7 @@ function renderCard(model) {
 
       ${signalsHtml}
       <p class="card-summary">${escapeHtml(model.summary)}</p>
+      ${renderSource(model)}
       ${themesHtml}
 
       <div class="vote-row">
@@ -182,6 +195,8 @@ let lastSnapshot = null;
 function render(snapshot) {
   lastSnapshot = snapshot;
   headlineEl.textContent = snapshot.headline;
+  const sourceNote = document.getElementById("source-note");
+  if (sourceNote) sourceNote.textContent = snapshot.sourceNote ?? "";
   headlineEl.classList.remove("loading-pulse");
 
   const updatedUnix = Math.floor(new Date(snapshot.generatedAt).getTime() / 1000);

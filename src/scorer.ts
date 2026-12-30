@@ -439,7 +439,7 @@ export function scoreModel(
 
   const baseline = extras?.baseline ?? null;
   const baselineRatio =
-    baseline && baseline.samples >= 6 && baseline.avgComplaintRate > 0.005
+    baseline && (baseline.samples >= 6 || (baseline.days ?? 0) >= 3) && baseline.avgComplaintRate > 0.005
       ? Number((complaintRate / baseline.avgComplaintRate).toFixed(2))
       : null;
 
@@ -624,6 +624,10 @@ export function buildPulseSnapshot(
     bestPicks,
     avoidList,
     models,
-    sourceNote: "Live pulse from Reddit communities (last 24 hours). Updated every 15 minutes.",
+    sourceNote: models.some((m) => m.source === "hackernews")
+      ? (models.every((m) => m.source === "hackernews")
+          ? "Reddit data is unavailable. Showing Hacker News discussions from the last 24 hours. Updated every 15 minutes."
+          : "Some Reddit data is unavailable. Showing Reddit and Hacker News discussions from the last 24 hours. Updated every 15 minutes.")
+      : "Live pulse from Reddit communities (last 24 hours). Updated every 15 minutes.",
   };
 }
