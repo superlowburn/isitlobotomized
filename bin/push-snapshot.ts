@@ -1,7 +1,14 @@
 #!/usr/bin/env bun
 // Builds the pulse on VGER and pushes it to the Worker. Arctic Shift answers 429 to Cloudflare's
 // shared egress IPs, so the Worker cannot fetch Reddit itself. Run every 15 minutes by launchd.
-import { computeFreshSnapshot } from "../src/pulse.ts";
+import { arcticShiftFreshness } from "../src/source-check.ts";
+
+const availability = await arcticShiftFreshness();
+if (!availability.fresh) {
+  console.log(new Date().toISOString() + " skipped: " + availability.reason);
+  process.exit(0);
+}
+const { computeFreshSnapshot } = await import("../src/pulse.ts");
 import type { PulseSnapshot } from "../src/types.ts";
 
 const SITE = process.env.LOBO_SITE || "https://isitlobotomized.automadic.ai";
