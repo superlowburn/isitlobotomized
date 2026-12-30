@@ -70,14 +70,16 @@ test("falls back to Hacker News without using the Reddit baseline", async () => 
 test("uses only Hacker News history for Hacker News and backfills when allowed", async () => {
   setup({ primary: "down", hn: "many" });
   const s = await computeFreshSnapshot(strong, null, async () => ({
-    claude: { avgComplaintRate: 0.1, avgComplaints: 2, samples: 4, days: 4 },
+    claude: { avgComplaintRate: 0.1, avgComplaints: 4, samples: 4, days: 4 },
     gemini: { avgComplaintRate: 0.1, samples: 2, days: 2 },
+    chatgpt: { avgComplaintRate: 0.1, avgComplaints: 1, samples: 4, days: 4 },
   }));
   expect(s.models.find((m) => m.id === "claude")!.baselineRatio).toBe(0);
   // Empty baseline entries are not backfilled if any stored history exists; other models are.
   expect(s.hnHistory?.some((h) => h.model === "claude")).toBe(false);
   expect(s.hnHistory?.filter((h) => h.model === "deepseek").length).toBe(7);
   expect(s.models.find((m) => m.id === "gemini")!.baselineRatio).toBeNull();
+  expect(s.models.find((m) => m.id === "chatgpt")!.baselineNote).toContain("too few");
 }, 30000);
 
 test("falls back only for the model whose Reddit fetch failed", async () => {
