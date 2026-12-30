@@ -641,6 +641,8 @@ export function renderModelPageHtml(
           <span class="sep" aria-hidden="true">/</span>
           <a href="https://automadic.ai">Automadic</a>
           <span class="sep" aria-hidden="true">/</span>
+          <a href="https://automadic.ai/extensions/?utm_source=isitlobotomized&utm_medium=site&utm_campaign=more-from-automadic">More from Automadic</a>
+          <span class="sep" aria-hidden="true">/</span>
           <a href="https://agentrank-ai.com">AgentRank</a>
           <span class="sep" aria-hidden="true">/</span>
           <span>Reasonably... cool.</span>
